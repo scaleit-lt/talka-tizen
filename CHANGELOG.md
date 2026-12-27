@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.11.1] - 2026-12-27
+
+### Fixes
+
+- **Test**: Isolate browser-leak checks from host Chromium ([#1268](https://github.com/threadalus/Auger-Tizen/pull/1268), [`1daa3ea6`](https://github.com/threadalus/Auger-Tizen/commit/1daa3ea6))
+
 ## [1.11.0] - 2026-12-27
 
 ### Features
