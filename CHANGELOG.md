@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.13.0] - 2026-12-27
+
+### Features
+
+- **Live TV**: Add the channel guide ([#1276](https://github.com/threadalus/Auger-Tizen/pull/1276), [`b629daf0`](https://github.com/threadalus/Auger-Tizen/commit/b629daf0))
+
 ## [1.12.2] - 2026-12-27
 
 ### Fixes
