@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.10.2] - 2026-12-27
+
+### Fixes
+
+- **Notifications**: Keep the selected inbox row visible when the unread count refreshes ([#1261](https://github.com/threadalus/Auger-Tizen/pull/1261), [`5560095c`](https://github.com/threadalus/Auger-Tizen/commit/5560095c))
+
 ## [1.10.1] - 2026-12-27
 
 ### Fixes
