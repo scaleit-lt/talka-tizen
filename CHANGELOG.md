@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.16.3] - 2026-12-28
+
+### Fixes
+
+- **Live TV**: Allow compatible files for scheduled programmes ([#1329](https://github.com/threadalus/Auger-Tizen/pull/1329), [`bc54be8a`](https://github.com/threadalus/Auger-Tizen/commit/bc54be8a))
+
 ## [1.16.2] - 2026-12-28
 
 ### Fixes
