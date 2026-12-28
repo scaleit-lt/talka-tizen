@@ -28,6 +28,7 @@ import { abortedError } from "../api/http.ts";
 import { liveTV, type PreparedChannelFile } from "../api/liveTVOperations.ts";
 import { operations } from "../api/operations.ts";
 import { CONNECTION_SPEED_FEATURE } from "../contracts/v2/connectionSpeed.ts";
+import { channelVersion } from "../contracts/v2/versions.ts";
 import type { PlaybackCapabilities, PlaybackDecision, PlaybackDefaults, PlaybackPlan, ReplanOperation, ReplanPlaybackBody, SelectedTracks, StartPlaybackBody } from "../contracts/v2/playback.ts";
 import type { PublicStorage, RandomBytes } from "../session/deviceIdentity.ts";
 import type { NativeSession } from "../session/session.ts";
@@ -59,7 +60,7 @@ import type { CatalogSubtitleTrack, SubtitleIntent, SubtitlePreferences } from "
 import { type AttemptTrace, beginReconnectAttempt, captionLoadFailed, enterStage, httpCode, mediaFailed, newTrace, nextChain, noteApiError, noteAvplay, reachedStage, recordReconnectError, REPLAN_STAGES, requestSwitch, traceFailure, tracePlaying, traceStep } from "./playbackTrace.ts";
 import { PlaybackRecovery, recoveryVerdict, type RecoveryStep, type RecoveryVerdict, unanswered } from "./playbackRecovery.ts";
 import { audioRow, qualityMenuLabel } from "./trackLabels.ts";
-import { HUDState } from "./hudState.ts";
+import { HUDState, type ChannelInfo } from "./hudState.ts";
 import { AudiobookSleepTimer } from "./audiobookSleepTimer.ts";
 import { readStartupSettings, type StartupSettings, type StartupSettingsCache } from "./startupSettings.ts";
 import { seekableAt, streamUrl, withMediaToken } from "./streamUrl.ts";
@@ -146,13 +147,18 @@ export interface PlayRequest {
     readonly startSeconds: number | undefined;
     /** Device clock when a scheduled TV tune answered. TV never saves a library resume point. */
     readonly tvReceivedAt?: number;
-    readonly tvWatch?: PreparedChannelFile;
+    readonly tvWatch?: () => PreparedChannelFile | undefined;
     /** Restore a torn-down airing without moving the live point from the new tune. */
-    readonly tvResume?: { readonly position: number; readonly subtitle: string | undefined };
+    readonly tvResume?: {
+        readonly fileId: string;
+        readonly offset: number;
+        readonly position: number;
+        readonly subtitle: string | undefined;
+        readonly info: ChannelInfo | undefined;
+    };
 }
 
-/** ChannelTuner.livePosition, counted on this device from the tune response. */
-export function channelPosition(request: PlayRequest, now: number): number {
+function scheduledPosition(request: PlayRequest, now: number): number {
     return (request.startSeconds ?? 0) + Math.max(0, now - (request.tvReceivedAt ?? now)) / 1000;
 }
 
@@ -186,7 +192,7 @@ export type ServerReason =
 
 export interface PlaybackExits {
     onBack(): void;
-    /** `completed` comes only from AVPlay's stream-completed callback. */
+    /** A channel can also finish when Go to live passes the end of a short file. */
     onEnd(reason: EndReason): void;
     /** After the viewer dismissed the error the player showed. */
     onError(error: PlaybackError): void;
@@ -607,7 +613,7 @@ export class PlaybackController implements PlayerControls {
             subtitles,
             request,
             signal,
-            ...(this.deps.channel && { channelLoad: { waiting: new AbortController() } }),
+            ...((this.deps.channel || request.tvReceivedAt !== undefined) && { channelLoad: { waiting: new AbortController() } }),
             live: true,
             installationId: undefined,
             profileId: undefined,
@@ -989,7 +995,7 @@ export class PlaybackController implements PlayerControls {
         const seeking = attempt.seekReanchoring || (attempt.busy && this.transport.seeking !== undefined);
         const pending = seeking ? attempt.queuedSeekSeconds ?? attempt.seekTarget : undefined;
         const waiting = attempt.pendingChannelAction;
-        const channelTarget = typeof waiting === "object" ? waiting.seconds : waiting === "live" ? channelPosition(attempt.request, this.deps.clock.now()) : undefined;
+        const channelTarget = typeof waiting === "object" ? waiting.seconds : waiting === "live" ? this.livePosition() : undefined;
         return pending ?? channelTarget ?? attempt.queuedReanchorSeconds ?? attempt.sourceSeconds;
     }
 
@@ -1029,12 +1035,18 @@ export class PlaybackController implements PlayerControls {
         attempt.thumbnails = undefined;
     }
 
+    livePosition(): number {
+        const attempt = this.attempt;
+        return attempt ? Math.max(0, scheduledPosition(attempt.request, this.deps.clock.now()) + (attempt.channelTime?.offset ?? 0)) : 0;
+    }
+
     channelResume(programId: string) {
         const attempt = this.active();
-        if (!attempt?.presented || !attempt.plan) return undefined;
+        if (!attempt?.presented || !attempt.plan || !attempt.channelTime) return undefined;
         const tracks = attempt.subtitles.chosenTracks(attempt.plan);
         return {
-            programId, play: attempt.request, position: this.newestPosition(attempt),
+            programId, play: attempt.request, ...attempt.channelTime, position: this.newestPosition(attempt),
+            info: attempt.hud.channelInfo(attempt.channelTime.fileId),
             audio: tracks.audio?.id, subtitle: tracks.subtitle?.id,
         };
     }
@@ -1058,10 +1070,13 @@ export class PlaybackController implements PlayerControls {
             return;
         }
         attempt.pendingChannelAction = undefined;
+        const seconds = target === "live" ? this.livePosition() : target.seconds;
+        const duration = attempt.plan?.durationSeconds;
+        if (target === "live" && duration && seconds >= duration) return this.closePlayback("completed");
         const paused = target === "live" ? false : target.paused;
         // A seek already on its way queues only the position, and reads whether to pause when it ends.
         if (paused !== undefined && attempt.busy && this.transport.seeking !== undefined) attempt.pauseAfterSeek = paused;
-        this.seekAbsolute(target === "live" ? channelPosition(attempt.request, this.deps.clock.now()) : target.seconds, paused);
+        this.seekAbsolute(seconds, paused);
     }
 
     seekToSeconds(seconds: number): void {
@@ -1093,7 +1108,7 @@ export class PlaybackController implements PlayerControls {
             return;
         }
         const duration = plan.durationSeconds;
-        const limit = attempt.request.tvReceivedAt === undefined ? Infinity : channelPosition(attempt.request, this.deps.clock.now());
+        const limit = attempt.request.tvReceivedAt === undefined ? Infinity : this.livePosition();
         const target = Math.max(0, Math.min(seconds, duration ?? Infinity, limit));
         if (attempt.busy) {
             if (this.transport.seeking !== undefined && !changeHoldsBusy(attempt) && !attempt.hidden && !attempt.restoring) {
@@ -1499,7 +1514,7 @@ export class PlaybackController implements PlayerControls {
         if (attempt.autoNextSupported && settings.autoNext !== undefined) this.applyAutoNextRead(attempt, epoch, settings.autoNext);
         attempt.hdrEnabled = settings.hdrEnabled;
         attempt.seekIntervals = settings.seekIntervals;
-        attempt.qualityPreference = settings.qualityPreference;
+        attempt.qualityPreference = settings.qualityPreference ?? AUTO_QUALITY;
         attempt.bandwidthCapKbps = settings.bandwidthCapKbps;
         attempt.autoBandwidthCapKbps = settings.bandwidthCapKbps;
     }
@@ -1627,11 +1642,14 @@ export class PlaybackController implements PlayerControls {
         attempt.hdrPanel = hdrPanelFor(attempt.trace.hdrProbe);
         attempt.panelResolution = resolutionFor(probeUhd(this.deps.device.probeScope));
         const session = this.deps.session;
+        const readSignal = attempt.channelLoad?.waiting.signal ?? attempt.signal;
+        let watch: PreparedChannelFile | undefined;
+        let requestedFile: string | undefined;
         let decision: PlaybackDecision;
         const trace = attempt.trace;
         try {
             enterStage(trace, "capabilities");
-            const capabilities = await session.call({ ...operations.playbackCapabilities(), profileScoped: true, signal: attempt.signal });
+            const capabilities = await session.call({ ...operations.playbackCapabilities(), profileScoped: true, signal: readSignal });
             const profile = session.activeProfile;
             if (!attempt.live) {
                 return;
@@ -1663,8 +1681,8 @@ export class PlaybackController implements PlayerControls {
                 const token = cache?.begin();
                 const read = await readStartupSettings(spec => {
                     if (!attempt.live) throw abortedError();
-                    return session.call({ ...spec, profileScoped: true, signal: attempt.signal });
-                }, attempt.bufferingMode);
+                    return session.call({ ...spec, profileScoped: true, signal: readSignal });
+                }, attempt.bufferingMode, attempt.request.tvReceivedAt !== undefined);
                 if (!attempt.live) return;
                 if (read === undefined) {
                     this.fail(attempt, { kind: "settings" }, false);
@@ -1676,6 +1694,17 @@ export class PlaybackController implements PlayerControls {
             this.adoptStartupSettings(attempt, settings, epoch, unsettled);
             trace.settingsRead = true;
             reachedStage(trace, "settings");
+            const request = attempt.request;
+            let version: { fileId: string; offset: number } | undefined = request.tvResume;
+            watch = request.tvWatch?.();
+            if (request.tvReceivedAt !== undefined && !request.tvResume && settings.qualityPreference !== undefined) {
+                if (!watch) {
+                    requestedFile = request.fileId;
+                    watch = await session.call({ ...liveTV.prepareChannelFile(request.contentId, requestedFile), profileScoped: true, signal: readSignal }).catch(() => undefined);
+                    if (!attempt.live) return;
+                }
+                if (watch?.detail) version = channelVersion(watch.detail, request.fileId, settings.qualityPreference);
+            }
             const channel = this.deps.channel;
             const load = attempt.channelLoad;
             if (channel?.releasing && load) {
@@ -1686,11 +1715,13 @@ export class PlaybackController implements PlayerControls {
             const stored = this.storedEstimate(capabilities);
             const estimateKbps = stored.kbps;
             attempt.bufferingQuality.evidence.startRead(stored.speed, estimateKbps);
-            const start = operations.startPlayback({
+            // The Server maps the position sent with this start. The programme clock keeps running while we wait.
+            let scheduledAtStart = request.tvReceivedAt === undefined ? undefined : scheduledPosition(request, this.deps.clock.now());
+            const body: StartPlaybackBody = {
                 installation_id: installationId,
                 protocol_version: 3,
                 client_features: this.features(attempt),
-                file_id: attempt.request.fileId,
+                file_id: version?.fileId ?? request.fileId,
                 profile_id: profile.id,
                 playback_attempt_id: playbackAttemptId,
                 quality_preference: attempt.qualityPreference,
@@ -1698,23 +1729,49 @@ export class PlaybackController implements PlayerControls {
                 ...(estimateKbps === undefined ? {} : { bandwidth_estimate_kbps: estimateKbps }),
                 ...this.startBufferingMembers(attempt, estimateKbps !== undefined),
                 subtitle_fidelity_preference: "compatible",
-                ...(attempt.request.tvReceivedAt !== undefined ? {
+                ...(scheduledAtStart !== undefined ? {
                     origin: "tv", progress_persistence: "client",
-                    start_position: Math.min(attempt.request.tvResume?.position ?? Infinity, channelPosition(attempt.request, this.deps.clock.now())),
-                } : attempt.request.startSeconds === undefined ? {} : { start_position: attempt.request.startSeconds }),
-                ...(attempt.request.audioTrackId === undefined ? {} : { audio_track_id: attempt.request.audioTrackId }),
-                ...(attempt.request.tvResume?.subtitle ? { subtitle_track_id: attempt.request.tvResume.subtitle } : subtitleStart(attempt.request)),
-                ...(attempt.request.allowAlternateVersions === undefined ? {} : { allow_alternate_versions: attempt.request.allowAlternateVersions }),
+                    start_position: Math.max(0, Math.min(request.tvResume?.position ?? Infinity, scheduledAtStart + (version?.offset ?? 0))),
+                } : request.startSeconds === undefined ? {} : { start_position: request.startSeconds }),
+                ...(request.audioTrackId === undefined ? {} : { audio_track_id: request.audioTrackId }),
+                ...(request.tvResume?.subtitle ? { subtitle_track_id: request.tvResume.subtitle } : subtitleStart(request)),
+                ...(request.allowAlternateVersions === undefined ? {} : { allow_alternate_versions: request.allowAlternateVersions }),
                 ...this.reportedPlayback(attempt),
-            });
-            const pending = this.resend(attempt, () => session.call({ ...start, profileScoped: true, signal: attempt.signal }));
-            if (load) load.start = { decision: pending, id: playbackAttemptId };
-            decision = await pending;
+            };
+            // A sent start can still allocate a session after the viewer leaves.
+            const send = (start: StartPlaybackBody) => {
+                const pending = this.resend(attempt, () => session.call({
+                    ...operations.startPlayback(start), profileScoped: true, signal: attempt.signal,
+                }));
+                if (load) load.start = { decision: pending, id: start.playback_attempt_id };
+                return pending;
+            };
+            let resume = request.tvResume;
+            try {
+                decision = await send(body);
+            } catch (error) {
+                if (!attempt.live || body.origin !== "tv" || body.file_id === request.fileId || !(error instanceof ApiError && error.status === 404)) throw error;
+                // The chosen file vanished. The scheduled file has its own tracks, position and start identity.
+                const { audio_track_id, subtitle_track_id, ...fallback } = body;
+                playbackAttemptId = this.newId();
+                resume = undefined;
+                scheduledAtStart = scheduledPosition(request, this.deps.clock.now());
+                decision = await send({ ...fallback, file_id: request.fileId, playback_attempt_id: playbackAttemptId,
+                    start_position: scheduledAtStart });
+            }
             if (!attempt.live) {
                 if (!channel && decision.outcome === "playable") {
                     void this.stopSession(attempt, new PlaybackSession(decision.sessionId, playbackAttemptId)).catch(() => undefined);
                 }
                 return;
+            }
+            if (scheduledAtStart !== undefined && decision.outcome === "playable") {
+                const plan = decision.plan;
+                // A fresh start joins live. A resume starts behind live, so only a file switch moves the live point.
+                const offset = resume
+                    ? resume.offset + (plan.effectiveMediaFileId === body.file_id ? 0 : plan.timeline.sourceStartSeconds - body.start_position!)
+                    : plan.timeline.sourceStartSeconds - scheduledAtStart;
+                attempt.channelTime = { fileId: plan.effectiveMediaFileId, offset };
             }
         } catch (error) {
             noteApiError(trace, error);
@@ -1747,18 +1804,25 @@ export class PlaybackController implements PlayerControls {
             this.fail(attempt, { kind: "terminal", reason: "version_unavailable", message: "The selected version is no longer available. Choose another version in Details.", retryable: false }, true);
             return;
         }
-        if (attempt.request.tvResume) return this.adopt(attempt, decision.plan, decision.serverFeatures);
+        const restored = attempt.request.tvResume;
+        if (restored?.fileId === decision.plan.effectiveMediaFileId) {
+            if (restored.info) attempt.hud.seedChannelFile(restored.fileId, restored.info);
+            return this.adopt(attempt, decision.plan, decision.serverFeatures);
+        }
         if (attempt.request.tvReceivedAt !== undefined) {
             const plan = decision.plan;
             const audioId = plan.selectedTracks.audio?.id;
-            const file = attempt.request.tvWatch?.(plan.effectiveMediaFileId, audioId) ?? await session.call({
-                ...liveTV.channelFile(attempt.request.contentId, plan.effectiveMediaFileId, audioId),
-                profileScoped: true, signal: attempt.signal,
-            }).catch(() => undefined);
+            let file = watch?.file(plan.effectiveMediaFileId, audioId);
+            if (!file && requestedFile !== plan.effectiveMediaFileId) {
+                file = await session.call({
+                    ...liveTV.channelFile(attempt.request.contentId, plan.effectiveMediaFileId, audioId),
+                    profileScoped: true, signal: readSignal,
+                }).catch(() => undefined);
+            }
             if (!attempt.live) return;
+            attempt.hud.seedChannelFile(plan.effectiveMediaFileId, file);
             // A missing optional watch detail leaves the server's selection intact.
             if (!file) return this.adopt(attempt, plan, decision.serverFeatures);
-            attempt.hud.seedChannelFile(file);
             return attempt.subtitles.resolveInitialSubtitles(plan, decision.serverFeatures, file);
         }
         await attempt.subtitles.resolveInitialSubtitles(decision.plan, decision.serverFeatures);
@@ -1889,7 +1953,7 @@ export class PlaybackController implements PlayerControls {
                 attempt.started = started;
                 attempt.presented = presented;
             },
-            adoptPlan: (plan, serverFeatures, alignToPlayhead) => {
+            adoptPlan: (plan, serverFeatures, alignToPlayhead, requestedPosition) => {
                 const attempt = currentAttempt();
                 if (attempt === undefined) return;
                 attempt.trace.received = plan;
@@ -1902,7 +1966,7 @@ export class PlaybackController implements PlayerControls {
                     }
                     return;
                 }
-                this.adopt(attempt, plan, serverFeatures);
+                this.adopt(attempt, plan, serverFeatures, undefined, undefined, requestedPosition);
             },
             recordSwitch: (result, code, error) => {
                 const attempt = currentAttempt();
@@ -2156,7 +2220,7 @@ export class PlaybackController implements PlayerControls {
                 attempt.sleepPauseAfterChange = false;
                 attempt.paused = true;
             }
-            this.adopt(attempt, decision.plan, decision.serverFeatures, buffering, checkedUrl);
+            this.adopt(attempt, decision.plan, decision.serverFeatures, buffering, checkedUrl, positionSeconds);
         } else {
             this.qualityUnsettled(attempt, buffering);
             if (buffering !== undefined) {
@@ -2368,11 +2432,18 @@ export class PlaybackController implements PlayerControls {
 
     // --- transport ---
 
-    private adopt(attempt: Attempt, plan: PlaybackPlan, serverFeatures: readonly string[], bufferingReplan?: ReplanRequest, checkedUrl?: string): void {
+    private adopt(attempt: Attempt, plan: PlaybackPlan, serverFeatures: readonly string[], bufferingReplan?: ReplanRequest, checkedUrl?: string, requestedPosition = attempt.sourceSeconds): void {
         reachedStage(attempt.trace, attempt.trace.stage);
         this.clearThumbnails(attempt);
-        attempt.plan = plan;
         const waiting = attempt.pendingChannelAction;
+        if (attempt.channelTime && attempt.channelTime.fileId !== plan.effectiveMediaFileId) {
+            const delta = plan.timeline.sourceStartSeconds - requestedPosition;
+            attempt.channelTime = { fileId: plan.effectiveMediaFileId, offset: attempt.channelTime.offset + delta };
+            // Seeks waiting on a track change or restore still refer to the previous file. Go to live reads the new clock when it runs.
+            if (typeof waiting === "object") attempt.pendingChannelAction = { ...waiting, seconds: Math.max(0, waiting.seconds + delta) };
+            if (attempt.queuedReanchorSeconds !== undefined) attempt.queuedReanchorSeconds = Math.max(0, attempt.queuedReanchorSeconds + delta);
+        }
+        attempt.plan = plan;
         if (waiting === "pause") attempt.pendingChannelAction = undefined;
         if (waiting === "pause" || (typeof waiting === "object" && waiting.paused)) attempt.paused = true;
         // The new stream has not started: what the old one reported must not reach the buffering controller while this adoption redraws.
@@ -3334,7 +3405,7 @@ export class PlaybackController implements PlayerControls {
             }
             const replacement = start.session ?? new PlaybackSession(decision.sessionId, start.body.playback_attempt_id);
             if (!attempt.live) {
-                if (!attempt.channelLoad) void this.stopSession(attempt, replacement).catch(() => undefined);
+                if (!this.deps.channel) void this.stopSession(attempt, replacement).catch(() => undefined);
                 return;
             }
             if (!current()) {

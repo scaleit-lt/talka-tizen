@@ -538,7 +538,8 @@ export class SubtitleSession {
     }
 
     private async executeReplan(plan: PlaybackPlan, selected: SelectedTracks, kind: "blocking" | "direct_embedded" | "hls_reporting"): Promise<void> {
-        const replan = this.host.prepareTrackReplan(plan, selected, this.host.snapshot().sourceSeconds);
+        const requestedPosition = this.host.snapshot().sourceSeconds;
+        const replan = this.host.prepareTrackReplan(plan, selected, requestedPosition);
         if (replan === undefined) return;
         const isCurrent = (): boolean => !this.destroyed && replan.isCurrent();
 
@@ -565,6 +566,16 @@ export class SubtitleSession {
         if (decision.sessionId !== replan.sessionId) {
             this.state = { phase: "idle" };
             this.host.fail({ kind: "server" }, true);
+            return;
+        }
+        if (this.request.tvReceivedAt !== undefined && decision.plan.effectiveMediaFileId !== plan.effectiveMediaFileId) {
+            const postSettle = this.postSettleOf(this.state);
+            if (postSettle.kind === "complete_stream") {
+                this.state = { phase: "idle" };
+                return this.host.settleSwitch(false, postSettle);
+            }
+            // Reopening replaces the failed route and checks queued picks against the new inventory.
+            this.host.adoptPlan(decision.plan, decision.serverFeatures, false, requestedPosition);
             return;
         }
         await this.applyPlayableDecision(plan, selected, decision, isCurrent);
