@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.17.1] - 2026-12-29
+
+### Fixes
+
+- **Profiles**: Keep Add aligned on Tizen 4 ([#1342](https://github.com/threadalus/Auger-Tizen/pull/1342), [`de2cab92`](https://github.com/threadalus/Auger-Tizen/commit/de2cab92))
+
 ## [1.17.0] - 2026-12-29
 
 ### Features
