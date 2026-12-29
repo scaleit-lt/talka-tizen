@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.16.5] - 2026-12-29
+
+### Fixes
+
+- **Playback**: Remember audio and subtitles across episodes ([#1339](https://github.com/threadalus/Auger-Tizen/pull/1339), [`d833aff7`](https://github.com/threadalus/Auger-Tizen/commit/d833aff7))
+
 ## [1.16.4] - 2026-12-28
 
 ### Fixes
