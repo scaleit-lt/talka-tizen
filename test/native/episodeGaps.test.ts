@@ -5,8 +5,11 @@ import { requestOperations } from "../../src/api/requestOperations.ts";
 import { connected, signIn } from "./support/harness.ts";
 import { problem } from "./support/fakeSilo.ts";
 import { SeriesEpisodes } from "../../src/ui/seriesEpisodes.ts";
+import { FakeDetails } from "./support/fakeDetails.ts";
 import type { Episode } from "../../src/contracts/v2/catalog.ts";
-import { seasonCards, upcomingCountdown } from "../../src/ui/episodeGaps.ts";
+import { seasonPickerEntries } from "../../src/ui/seasonGaps.ts";
+import { EpisodeGaps, seasonCards, upcomingCountdown } from "../../src/ui/episodeGaps.ts";
+import { localDateKey } from "../../src/ui/calendarState.ts";
 
 const today = new Date(2026, 11, 26, 0, 15);
 function episode(number: number, date = "2026-12-25"): Episode {
@@ -84,9 +87,140 @@ async function rail() {
     }
     const series = new SeriesEpisodes(h.core.session, "series:1", seasons, () => undefined, 1, undefined, undefined, "7");
     const settle = async () => { for (let i = 0; i < 8; i++) await h.clock.advance(0); };
-    const paths = () => h.fake.requests.filter(r => /unavailable-episodes|request-state|^\/requests$/.test(r.path)).map(r => r.path);
+    const paths = () => h.fake.requests.filter(r => /unavailable-episodes|unavailable-seasons|request-state|^\/requests$/.test(r.path)).map(r => r.path);
     return { ...h, series, settle, paths };
 }
+
+test("the picker folds missing neighbors across numbering gaps but never across upcoming or library seasons", () => {
+    const library = [1, 6].map(n => ({ id: "library:" + n, seasonNumber: n, title: "", episodeCount: 1, posterUrl: undefined }));
+    const missing = (n: number) => ({ id: "gap:" + n, seasonNumber: n, state: "missing" as const, airedEpisodeCount: 3, posterUrl: undefined, firstAirDate: undefined });
+    const extra = [missing(4), missing(2), missing(6), missing(0), { ...missing(2), id: "duplicate" },
+        { ...missing(7), state: "unknown" as const }, { ...missing(5), state: "upcoming" as const }, missing(8)];
+    assert.deepEqual(seasonPickerEntries([], extra), []);
+    const entries = seasonPickerEntries(library, extra);
+    assert.deepEqual(entries.map(entry => [entry.kind, entry.id]), [
+        ["library", "library:1"], ["run", "season-run:gap:2"], ["unavailable", "gap:5"], ["library", "library:6"], ["unavailable", "gap:8"],
+    ]);
+    const open = seasonPickerEntries(library, extra, new Set(["season-run:gap:2"]));
+    assert.deepEqual(open.map(entry => entry.id), ["library:1", "season-run:gap:2", "gap:2", "gap:4", "season-run-end:gap:2", "gap:5", "library:6", "gap:8"]);
+});
+
+test("the combined picker keeps Specials first when unavailable seasons join", () => {
+    const library = [
+        { id: "specials:0", seasonNumber: 0, title: "", episodeCount: 1, posterUrl: undefined, isSpecials: true },
+        ...[1, 6].map(n => ({ id: "library:" + n, seasonNumber: n, title: "", episodeCount: 1, posterUrl: undefined })),
+    ];
+    const missing = { id: "gap:2", seasonNumber: 2, state: "missing" as const, airedEpisodeCount: 3, posterUrl: undefined, firstAirDate: undefined };
+    const entries = seasonPickerEntries(library, [missing]);
+    assert.deepEqual(entries.map(entry => [entry.kind, entry.id]), [
+        ["library", "specials:0"], ["library", "library:1"], ["unavailable", "gap:2"], ["library", "library:6"],
+    ]);
+});
+
+test("a scoped picker shares the probe and reads only the selected missing season's gaps and offer", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: today });
+    const h = await rail();
+    t.after(() => h.series.stop());
+    const picker = "/catalog/items/series%3A1/unavailable-seasons?today=2026-12-26&library_id=7&image_size=small";
+    const episodes = "/catalog/items/gap%3A3/unavailable-episodes?library_id=7";
+    const offer = "/catalog/items/gap%3A3/request-state?library_id=7";
+    h.fake.script(capability, { status: 200, body: { ...available.body, unavailable_seasons: true } });
+    h.fake.script(picker, { status: 200, body: { items: [{ content_id: "gap:3", season_number: 3, state: "missing" }] } });
+    const hold = h.fake.hold(picker);
+    h.fake.script(episodes, problem(503, "server_error", "Offline"), { status: 200, body: { items: [gap, { ...gap, season_number: 3, content_id: "gap:3:1" }] } });
+    h.fake.script(offer, { status: 200, body: { ...requestable, season_number: 3, state: "requested" } });
+    h.series.start(); await h.settle();
+    assert.deepEqual(h.series.cards.map(card => card.id), ["file:1", "file:2"]);
+    assert.equal(h.fake.heldReplies, 1);
+    h.series.select(2); await h.settle();
+    hold.release(); await h.settle();
+    assert.deepEqual(h.series.pickerEntries.map(entry => entry.id), ["season:1", "season:2", "gap:3"]);
+    h.series.select(3); await h.settle();
+    assert.equal(h.series.failed, true);
+    h.series.retry(); await h.settle();
+    assert.equal(h.series.failed, false);
+    assert.deepEqual(h.series.cards.map(card => [card.kind, card.id]), [["missing", "gap:3:1"]]);
+    assert.equal(h.series.gaps.page(3)?.request, "requested");
+    h.series.focus("gap:3:1"); await h.settle();
+    assert.deepEqual(h.paths().filter(path => [capability, picker, episodes, offer].includes(path)), [capability, picker, episodes, episodes, offer]);
+    assert.deepEqual(h.fake.requests.filter(r => r.path.includes("/seasons/3/episodes")), []);
+    assert.equal(h.fake.requests.find(r => r.path === picker)?.headers["x-profile-id"], "p-owner");
+});
+
+test("the picker loads while library episodes are pending and rejects a late list after leaving the series or Profile", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: today });
+    for (const leave of ["series", "profile"] as const) {
+        const h = await rail();
+        const picker = "/catalog/items/series%3A1/unavailable-seasons?today=2026-12-26&library_id=7&image_size=small";
+        const files = h.fake.hold(operations.listSeasonEpisodes("series:1", 1).path);
+        const list = h.fake.hold(picker, true);
+        h.fake.script(capability, { status: 200, body: { ...available.body, unavailable_seasons: true } });
+        h.fake.script(picker, { status: 200, body: { items: [{ content_id: "gap:3", season_number: 3, state: "missing" }] } });
+        h.series.start(); await h.settle();
+        assert.deepEqual(h.paths(), [capability, picker]);
+        assert.equal(h.fake.heldReplies, 2);
+        if (leave === "series") h.series.stop();
+        else h.core.profiles.clear();
+        list.release(); files.release(); await h.settle();
+        assert.deepEqual(h.series.pickerEntries.map(entry => entry.id), ["season:1", "season:2"]);
+        h.series.stop();
+    }
+});
+
+test("a failed unavailable-season list retries on a later selection", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: today });
+    const h = await rail();
+    t.after(() => h.series.stop());
+    const picker = "/catalog/items/series%3A1/unavailable-seasons?today=2026-12-26&library_id=7&image_size=small";
+    h.fake.script(capability, { status: 200, body: { ...available.body, unavailable_seasons: true } });
+    h.fake.script(picker, problem(503, "server_error", "Offline"));
+    h.series.start(); await h.settle();
+    const pickerPaths = () => h.paths().filter(path => path === capability || path === picker);
+    assert.deepEqual(pickerPaths(), [capability, picker]);
+    h.fake.script(picker, { status: 200, body: { items: [{ content_id: "gap:3", season_number: 3, state: "missing" }] } });
+    h.series.select(2); await h.settle();
+    assert.deepEqual(h.series.pickerEntries.map(entry => entry.id), ["season:1", "season:2", "gap:3"]);
+    assert.deepEqual(pickerPaths(), [capability, picker, picker]);
+});
+
+test("a failed next-day picker read keeps the last successful seasons", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: today });
+    const h = await rail();
+    t.after(() => h.series.stop());
+    const pickerPath = (day: string) => `/catalog/items/series%3A1/unavailable-seasons?today=${day}&library_id=7&image_size=small`;
+    const nextDay = new Date(2026, 11, 27, 0, 15);
+    const first = pickerPath(localDateKey(today));
+    const next = pickerPath(localDateKey(nextDay));
+    h.fake.script(capability, { status: 200, body: { ...available.body, unavailable_seasons: true } });
+    h.fake.script(first, { status: 200, body: { items: [{ content_id: "gap:3", season_number: 3, state: "missing" }] } });
+    h.series.start(); await h.settle();
+    assert.deepEqual(h.series.gaps.unavailableSeasons.map(season => season.id), ["gap:3"]);
+    h.fake.script(next, problem(503, "server_error", "Offline"));
+    t.mock.timers.setTime(nextDay.getTime());
+    await h.series.gaps.loadUnavailableSeasons();
+    assert.deepEqual(h.series.gaps.unavailableSeasons.map(season => season.id), ["gap:3"]);
+});
+
+test("a late previous-day picker reply cannot overwrite the new day's seasons", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: today });
+    const h = await rail();
+    t.after(() => h.series.stop());
+    const pickerPath = (day: string) => `/catalog/items/series%3A1/unavailable-seasons?today=${day}&library_id=7&image_size=small`;
+    const nextDay = new Date(2026, 11, 27, 0, 15);
+    const first = pickerPath(localDateKey(today));
+    const next = pickerPath(localDateKey(nextDay));
+    h.fake.script(capability, { status: 200, body: { ...available.body, unavailable_seasons: true } });
+    h.fake.script(first, { status: 200, body: { items: [{ content_id: "gap:3", season_number: 3, state: "missing" }] } });
+    const stale = h.fake.hold(first, true);
+    h.series.start(); await h.settle();
+    assert.equal(h.fake.heldReplies, 1);
+    h.fake.script(next, { status: 200, body: { items: [{ content_id: "gap:4", season_number: 4, state: "missing" }] } });
+    t.mock.timers.setTime(nextDay.getTime());
+    await h.series.gaps.loadUnavailableSeasons();
+    assert.deepEqual(h.series.gaps.unavailableSeasons.map(season => season.id), ["gap:4"]);
+    stale.release(); await h.settle();
+    assert.deepEqual(h.series.gaps.unavailableSeasons.map(season => season.id), ["gap:4"], "a late previous-day reply never overwrites the new day");
+});
 
 test("a transient probe retries on a later selection, a slow list never delays files, and focus adds no reads", async t => {
     const h = await rail();
@@ -307,4 +441,84 @@ test("requesting one season invalidates the other season's offer, even if it arr
         assert.equal(h.paths().filter(asked => asked === path).length, 2, "the dropped offer is asked about again on the next selection");
         assert.equal(h.series.gaps.page(2)?.request, "requested");
     }
+});
+
+test("replacing one unavailable season does not discard another season's pending offer", async () => {
+    const h = await connected(); await signIn(h);
+    const owner = (await h.core.profiles.list()).find(profile => profile.id === "p-owner"); assert.ok(owner); h.core.profiles.select(owner);
+    const gaps = new EpisodeGaps(h.core.session, "series:1", "7", () => undefined);
+    const settle = async (): Promise<void> => { for (let i = 0; i < 8; i++) await h.clock.advance(0); };
+    const picker = operations.unavailableSeasons("series:1", localDateKey(new Date()), "7").path;
+    h.fake.script(capability, { status: 200, body: { ...available.body, unavailable_seasons: true } });
+    h.fake.script(picker, { status: 200, body: { items: [] } });
+    await gaps.loadUnavailableSeasons();
+    const oldSeason = { id: "gap:2-old", seasonNumber: 2, state: "missing" as const, airedEpisodeCount: 1, firstAirDate: undefined, posterUrl: undefined };
+    const newSeason = { ...oldSeason, id: "gap:2-new" };
+    const otherSeason = { id: "gap:1", seasonNumber: 1, state: "missing" as const, airedEpisodeCount: 1, firstAirDate: undefined, posterUrl: undefined };
+    const episode = (id: string, seasonNumber: number) => ({ ...gap, content_id: id, season_number: seasonNumber });
+    const otherList = operations.unavailableEpisodes(otherSeason.id, "7").path;
+    const otherState = operations.seasonRequestState(otherSeason.id, 1, "7").path;
+    const oldList = operations.unavailableEpisodes(oldSeason.id, "7").path;
+    const oldState = operations.seasonRequestState(oldSeason.id, 2, "7").path;
+    const newList = operations.unavailableEpisodes(newSeason.id, "7").path;
+    const newState = operations.seasonRequestState(newSeason.id, 2, "7").path;
+    h.fake.script(oldList, { status: 200, body: { items: [episode("old:episode", 2)] } });
+    h.fake.script(oldState, { status: 200, body: { ...requestable, season_number: 2, request: { ...offered, seasons: [2], catalog_season_id: oldSeason.id } } });
+    gaps.load(oldSeason, []); await settle();
+    const held = h.fake.hold(otherState, true);
+    h.fake.script(otherList, { status: 200, body: { items: [episode("other:episode", 1)] } });
+    h.fake.script(otherState, { status: 200, body: { ...requestable, season_number: 1, request: { ...offered, seasons: [1], catalog_season_id: otherSeason.id } } });
+    gaps.load(otherSeason, []); await settle();
+    assert.equal(h.fake.heldReplies, 1);
+    h.fake.script(newList, { status: 200, body: { items: [episode("new:episode", 2)] } });
+    h.fake.script(newState, { status: 200, body: { ...requestable, season_number: 2, request: { ...offered, seasons: [2], catalog_season_id: newSeason.id } } });
+    gaps.load(newSeason, []);
+    held.release(); await settle();
+    const first = gaps.page(1)?.request;
+    const second = gaps.page(2)?.request;
+    assert.ok(first && typeof first === "object");
+    assert.ok(second && typeof second === "object");
+    assert.equal(first.catalog_season_id, otherSeason.id);
+    assert.equal(second.catalog_season_id, newSeason.id);
+});
+
+test("a new unavailable season content id drops the cached gap page and posts the new offer", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: today });
+    const h = await connected(); await signIn(h);
+    const owner = (await h.core.profiles.list()).find(profile => profile.id === "p-owner")!; h.core.profiles.select(owner);
+    const catalog = new FakeDetails(); h.fake.catalog = catalog;
+    const seasons = [{ id: "season:1", seasonNumber: 1, episodeCount: 1, title: "", posterUrl: undefined }];
+    const fileEpisode = { content_id: "episode:fixture", type: "episode", series_id: "series:1", season_number: 1, episode_number: 1, title: "Episode 1", runtime: 30, played: false };
+    const day = "2026-12-26", nextDay = "2026-12-27";
+    const picker = operations.unavailableSeasons("series:1", day, "7").path;
+    const nextPicker = operations.unavailableSeasons("series:1", nextDay, "7").path;
+    const oldList = operations.unavailableEpisodes("gap:3", "7").path;
+    const newList = operations.unavailableEpisodes("gap:3-new", "7").path;
+    const oldState = operations.seasonRequestState("gap:3", 3, "7").path;
+    const newState = operations.seasonRequestState("gap:3-new", 3, "7").path;
+    const oldOffer = { ...offered, seasons: [3], catalog_season_id: "gap:3" };
+    const newOffer = { ...offered, seasons: [3], catalog_season_id: "gap:3-new" };
+    h.fake.script("/capabilities/unavailable-episodes", { status: 200, body: { ...available.body, unavailable_seasons: true } });
+    h.fake.script(picker, { status: 200, body: { items: [{ content_id: "gap:3", season_number: 3, state: "missing" }] } });
+    h.fake.script(oldList, { status: 200, body: { items: [{ ...fileEpisode, content_id: "gap:3:e1", season_number: 3, episode_number: 1, air_date: "2020-01-01" }] } });
+    h.fake.script(oldState, { status: 200, body: { ...requestable, season_number: 3, request: oldOffer } });
+    h.fake.script(nextPicker, { status: 200, body: { items: [{ content_id: "gap:3-new", season_number: 3, state: "missing" }] } });
+    h.fake.script(newList, { status: 200, body: { items: [{ ...fileEpisode, content_id: "gap:3-new:e1", season_number: 3, episode_number: 1, air_date: "2020-01-01" }] } });
+    h.fake.script(newState, { status: 200, body: { ...requestable, season_number: 3, request: newOffer } });
+    h.fake.script("/requests", { status: 201, body: { ...newOffer, id: "created", state: "pending", status: "pending", outcome: "active" } });
+    const series = new SeriesEpisodes(h.core.session, "series:1", seasons, () => undefined, 1, undefined, undefined, "7");
+    const settle = async (): Promise<void> => { for (let i = 0; i < 8; i++) await h.clock.advance(0); };
+    series.start(); await settle();
+    series.select(3); await settle();
+    assert.equal(series.gaps.page(3)?.request && typeof series.gaps.page(3)?.request === "object", true);
+    t.mock.timers.setTime(new Date(2026, 11, 27, 8).getTime());
+    await series.gaps.loadUnavailableSeasons(); await settle();
+    const next = series.gaps.page(3)?.request;
+    assert.ok(next && typeof next === "object");
+    await series.gaps.submit(next); await settle();
+    const post = h.fake.requests.find(request => request.path === "/requests");
+    assert.equal(post?.body?.catalog_season_id, "gap:3-new");
+    assert.equal(h.fake.requests.filter(request => request.path === oldList).length, 1);
+    assert.equal(h.fake.requests.filter(request => request.path === newList).length, 1);
+    series.stop();
 });
