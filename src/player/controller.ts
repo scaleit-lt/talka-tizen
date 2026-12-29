@@ -34,6 +34,7 @@ import type { PublicStorage, RandomBytes } from "../session/deviceIdentity.ts";
 import type { NativeSession } from "../session/session.ts";
 import { type Attempt, changeHoldsBusy, PlaybackSession, restorePending } from "./attempt.ts";
 import type { AVPlay, AVPlayListener } from "./avplay.ts";
+import { episodeSeriesId, sameEpisodeTrack, waitForEpisodeTrackSaves, saveEpisodeTrack, selectedAudio } from "./episodeTracks.ts";
 import { UpNext } from "./upNext.ts";
 import { refused } from "./upNextItem.ts";
 import { AVPlayTransport } from "./avplayTransport.ts";
@@ -114,6 +115,7 @@ export interface PlayRequest {
     readonly backdropIsEpisodeStill?: boolean | undefined;
     /** On Deck blurs this still. Series art stays sharp. */
     readonly hideBackdrop?: true;
+    readonly seriesId?: string;
     readonly seriesTitle?: string | undefined;
     readonly seasonNumber?: number | undefined;
     readonly episodeNumber?: number | undefined;
@@ -1353,13 +1355,17 @@ export class PlaybackController implements PlayerControls {
     selectAudio(trackId: string): void {
         const attempt = this.changeable();
         const plan = attempt?.plan;
-        if (attempt === undefined || plan === undefined || trackId === plan.selectedTracks.audio?.id) {
+        if (attempt === undefined || plan === undefined) {
             return;
         }
         if (!audioChoices(attempt, plan).some((choice) => choice.id === trackId)) {
             return;
         }
         this.stillWatching.recordViewerAction();
+        if (trackId === plan.selectedTracks.audio?.id) {
+            saveEpisodeTrack(this.deps.session, attempt, { plan, kind: "audio" });
+            return;
+        }
         requestSwitch(attempt, "audio");
         // Omitting a subtitle from a track_change turns it off, so the shown one is named again.
         const subtitle = attempt.subtitles.chosenTracks(plan).subtitle;
@@ -1695,6 +1701,14 @@ export class PlaybackController implements PlayerControls {
             trace.settingsRead = true;
             reachedStage(trace, "settings");
             const request = attempt.request;
+            const seriesId = episodeSeriesId(attempt);
+            if (seriesId) {
+                await Promise.race([
+                    waitForEpisodeTrackSaves(session, seriesId),
+                    sleep(this.deps.clock, STARTUP_TIMEOUT_MS, this.deps.session.authoritySignal, abortedError).catch(() => undefined),
+                ]);
+                if (!attempt.live) return;
+            }
             let version: { fileId: string; offset: number } | undefined = request.tvResume;
             watch = request.tvWatch?.();
             if (request.tvReceivedAt !== undefined && !request.tvResume && settings.qualityPreference !== undefined) {
@@ -1938,9 +1952,17 @@ export class PlaybackController implements PlayerControls {
                 if (mode !== "non_blocking") attempt.busy = true;
                 this.showPlayback(attempt);
             },
+            saveSubtitlePick: plan => {
+                const attempt = currentAttempt();
+                if (attempt) {
+                    const subtitleId = attempt.subtitles.shownSubtitleId(plan);
+                    saveEpisodeTrack(this.deps.session, attempt, { plan, kind: "subtitle", ...(subtitleId === undefined ? {} : { subtitleId }) });
+                }
+            },
             keepPlan: (plan, serverFeatures) => {
                 const attempt = currentAttempt();
                 if (attempt === undefined) return;
+                if (attempt.subtitles.confirmsViewerPick(plan)) saveEpisodeTrack(this.deps.session, attempt, { plan, kind: "subtitle" });
                 const seconds = attempt.sourceSeconds;
                 const started = attempt.started;
                 const presented = attempt.presented;
@@ -1957,14 +1979,24 @@ export class PlaybackController implements PlayerControls {
                 const attempt = currentAttempt();
                 if (attempt === undefined) return;
                 attempt.trace.received = plan;
+                const picked = attempt.subtitles.confirmsViewerPick(plan);
                 if (alignToPlayhead) {
                     const target = attempt.queuedReanchorSeconds ?? attempt.sourceSeconds;
                     const start = startAt(plan, target);
+                    if (picked) attempt.pendingTrackSave = { plan: start ?? plan, kind: "subtitle" };
                     this.adopt(attempt, start ?? plan, serverFeatures);
                     if (start === undefined && plan.delivery === "original_http" && target !== plan.timeline.sourceStartSeconds) {
                         attempt.queuedReanchorSeconds = target;
                     }
                     return;
+                }
+                const pending = attempt.pendingTrackSave;
+                if (picked) {
+                    if (pending?.kind === "audio") saveEpisodeTrack(this.deps.session, attempt, pending);
+                    attempt.pendingTrackSave = { plan, kind: "subtitle" };
+                }
+                else if (attempt.subtitles.replacingNativeSubtitle && pending && pending.plan === attempt.plan && sameEpisodeTrack(pending, plan)) {
+                    attempt.pendingTrackSave = { plan, kind: pending.kind };
                 }
                 this.adopt(attempt, plan, serverFeatures, undefined, undefined, requestedPosition);
             },
@@ -2219,6 +2251,9 @@ export class PlaybackController implements PlayerControls {
             if (attempt.sleepPauseAfterChange) {
                 attempt.sleepPauseAfterChange = false;
                 attempt.paused = true;
+            }
+            if (operation === "track_change" && selected.audio?.id !== undefined && selected.audio?.id !== attempt.plan?.selectedTracks.audio?.id) {
+                attempt.pendingTrackSave = { plan: decision.plan, kind: "audio" };
             }
             this.adopt(attempt, decision.plan, decision.serverFeatures, buffering, checkedUrl, positionSeconds);
         } else {
@@ -2643,6 +2678,14 @@ export class PlaybackController implements PlayerControls {
             this.settlePendingRecapSkip(attempt, attempt.pendingRecapSkip, true);
         }
         if (attempt.subtitles.alignOpenStream(plan) !== "aligned") return true;
+        const pendingTrackSave = attempt.pendingTrackSave;
+        if (pendingTrackSave !== undefined) {
+            if (pendingTrackSave.plan === plan) saveEpisodeTrack(this.deps.session, attempt, pendingTrackSave);
+            else if (sameEpisodeTrack(pendingTrackSave, plan)) {
+                saveEpisodeTrack(this.deps.session, attempt, { plan, kind: pendingTrackSave.kind });
+            }
+            delete attempt.pendingTrackSave;
+        }
         // Apple reads the next episode and On Deck once the item loads (PlayerViewModel.swift:6604-6607), so Show Up Next is offered from the start.
         this.upNext.beginDiscovery(attempt);
         this.upNext.updatePrompt(attempt);
@@ -4223,14 +4266,10 @@ function currentBandwidthBps(avplay: AVPlay): number | undefined {
 
 /** The selected tracks, speed, phase, AVPlay bandwidth and media host the Stats and Info rows need beside the plan. */
 function liveStats(attempt: Attempt, plan: PlaybackPlan, baseUrl: string, status: PlaybackStatus, networkThroughputBps: number | undefined): LiveStats {
-    const fileId = plan.effectiveMediaFileId;
-    const version = attempt.tracks?.state === "ready" ? attempt.tracks.versions.find(candidate => candidate.fileId === fileId) : undefined;
-    const ordinal = version?.audio.findIndex((_, index) => `file:${fileId}:audio:${index}` === plan.selectedTracks.audio?.id) ?? -1;
-    const track = version?.audio[ordinal];
     let host: string | undefined;
     try { host = new URL(plan.streamUrl, baseUrl).hostname || undefined; } catch { host = undefined; }
     return {
-        audio: track === undefined ? undefined : { track, ordinal },
+        audio: selectedAudio(attempt, plan),
         subtitle: attempt.subtitles.liveStatsSubtitle(plan),
         speed: attempt.hud.speed,
         status,
