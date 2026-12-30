@@ -31,22 +31,11 @@
 /* Platform-wide font rules must not replace the packaged face or the component's inherited weight. */
 .skyline-home * { font-family: inherit; font-weight: inherit; }
 
-/* TVSettingsComponents.swift, silo-apple 39fedb94. Only the focus scale animates. */
-@property --settings-row-focus-scale { syntax: "<number>"; inherits: false; initial-value: 1; }
-:is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option) {
-    transform: scale(var(--settings-row-focus-scale));
-    transition: --settings-row-focus-scale 120ms ease-out;
-}
-:is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option):focus {
-    --settings-row-focus-scale: 1.012;
-    transform: scale(var(--settings-row-focus-scale));
-}
+/* Fork: a focused row changes colour only. Apple grows it by 1.2%, which upstream drew by animating a registered custom property
+   inside `scale()`. On a QE65QN95C (Tizen 8.0) that left the focused row stretched to several times its height, over its neighbours. */
 :is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option)[data-pressed] {
     transform: scale(.98);
     transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-    :is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option) { transition: none; }
 }
 
 .browse.settings, .browse[data-view="settings:not-interested"] {
@@ -1083,7 +1072,6 @@ html[data-performance-mode] .browse.settings, html[data-performance-mode] .brows
 /* Always a stacking context at the art's depth: the fade's opacity would otherwise make it one above the shared top scrim until the animation ends. */
 .skyline-marquee-art { position: absolute; z-index: -2; }
 .skyline-art-enter { animation: skyline-appear 240ms ease-in-out; }
-.skyline-wash-enter { animation: skyline-appear 700ms ease-in-out; }
 .skyline-art-leave { animation: skyline-leave 240ms ease-in-out forwards; }
 .skyline-backdrop, .skyline-scrim { position: fixed; top: 0; left: 0; width: 1920px; height: 1080px; z-index: -2; }
 .skyline-backdrop { object-fit: cover; }
@@ -1599,6 +1587,10 @@ html[data-performance-mode] .skyline-title { text-shadow: none; }
 .hero-art-surface::before { content: ""; z-index: -1; background: #0e0f12; }
 /* Home draws the backing and the ThumbHash as one bitmap (heroPlaceholder), already under the art's fade. */
 .hero-art-baked::before { display: none; }
+/* Fork: the worker (heroArtWorker.ts) and heroPlaceholder(prepared) already carry both fades, so nothing here is masked while drawing. */
+.skyline-home .hero-art-prepared.skyline-art-frame { mask-image: none; }
+.hero-art-prepared canvas.skyline-backdrop { mask-image: none !important; }
+.hero-art-prepared img.skyline-backdrop { display: none !important; }
 .hero-art-thumbhash { z-index: -1; object-fit: cover; }
 .hero-art-missing { display: flex; align-items: center; justify-content: center; }
 /* The body-size (29pt) SF Symbol film is 34.8 x 25.8. */

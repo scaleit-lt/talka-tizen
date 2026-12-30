@@ -218,7 +218,7 @@ export function artwork(className: string, reference: string | undefined, baseUr
     });
     // AsyncImageView fades a loaded image in with easeOut(fastDuration) unless a decode was already in memory
     // (silo-apple 85679e7 `Components/Images/AsyncImageView.swift:80-86`, `:123`; `Theme/SiloTheme.swift:164`).
-    if (performanceMode() && canReadArtwork()) {
+    if (canReadArtwork()) {
         shrinkOnLoad(image, box, src);
         image.src = downscaledCopies.get(src)?.copy ?? src;
     } else {
@@ -230,7 +230,7 @@ export function artwork(className: string, reference: string | undefined, baseUr
     return box;
 }
 
-/** Performance Mode: swaps card art for a copy downscaled to its drawn size, then fades it in. */
+/** Swaps large card art for a copy downscaled to its drawn size, then fades it in. */
 function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): void {
     const pending = downscaling;
     let shrinking = false;
@@ -242,7 +242,7 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
             void image.decode().then(loaded, loaded);
             return;
         }
-        const size = pending !== downscaling || !performanceMode() || shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
+        const size = pending !== downscaling || shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
         if (size === undefined) { void image.decode().then(loaded, loaded); return; }
         shrinking = true;
         // A second card may have finished the copy while this lazy image waited off screen.
@@ -258,8 +258,7 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
             if (pending !== downscaling) return;
             if (small === undefined) { unshrinkable.add(src); void image.decode().then(loaded, loaded); return; }
             rememberDownscaled(src, small, size.width);
-            // Turning the mode off while this ran keeps the original on screen.
-            if (performanceMode() && image.isConnected && image.getAttribute("src") === src) image.src = small;
+            if (image.isConnected && image.getAttribute("src") === src) image.src = small;
             else void image.decode().then(loaded, loaded);
         });
     });
@@ -296,6 +295,8 @@ function undersized(image: HTMLImageElement, box: HTMLElement): boolean {
 
 /** Card art is downscaled once it is drawn below this share of its natural size. */
 const DOWNSCALE_BELOW = 0.8;
+/** Pixels from which card art is downscaled with Performance Mode off as well: Continue Watching draws the hero's 1344 x 756 picture on a 360 px card. */
+const DOWNSCALE_ALWAYS_FROM = 700_000;
 /** Headroom over the box, so the 1.05 focus scale still draws from real pixels. */
 const DOWNSCALE_HEADROOM = 1.1;
 
@@ -310,6 +311,8 @@ function drawnSize(image: HTMLImageElement, box: HTMLElement): { width: number; 
     if (naturalWidth <= 0 || naturalHeight <= 0 || width <= 0 || height <= 0) return undefined;
     const scale = Math.max(width / naturalWidth, height / naturalHeight) * DOWNSCALE_HEADROOM * Math.max(1, window.devicePixelRatio);
     if (scale >= DOWNSCALE_BELOW) return undefined;
+    // Fork: outside Performance Mode only a backdrop-sized picture is worth a second read; a poster already decodes quickly.
+    if (!performanceMode() && naturalWidth * naturalHeight < DOWNSCALE_ALWAYS_FROM) return undefined;
     return { width: Math.ceil(naturalWidth * scale), height: Math.ceil(naturalHeight * scale) };
 }
 

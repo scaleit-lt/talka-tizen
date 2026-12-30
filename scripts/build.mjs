@@ -75,6 +75,7 @@ const bundle = (entry, outfile, target) => build({
 const results = await Promise.all([
     bundle("main.ts", "main.js", "chrome108"),
     bundle("mainLegacy.ts", "main-legacy.js", LEGACY_TARGET.engine),
+    bundle("heroArtWorker.ts", "hero-art.js", "chrome108"),
 ]);
 lowerRegex(join(stageDir, "js", "main-legacy.js"));
 lowerCss(join(stageDir, "js", "main-legacy.css"), join(stageDir, "js", "legacy-dom.js"));

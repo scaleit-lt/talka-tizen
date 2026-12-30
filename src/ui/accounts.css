@@ -28,10 +28,10 @@
    with a black shadow (radius 24, y 12; CSS blur is twice that radius) and no resting hairline. */
 .accounts-screen button:focus { color: #000; background: #ededed; outline: none; border-color: transparent; box-shadow: none; }
 /* Animate focus independently so pressing and releasing can replace its scale without a transition. */
-@property --account-focus-scale { syntax: "<number>"; inherits: false; initial-value: 1; }
-.accounts-rail button, .accounts-pane > button { transition: --account-focus-scale var(--silo-fast) ease-out, background-color var(--silo-fast) ease-out, color var(--silo-fast) ease-out, box-shadow var(--silo-fast) ease-out; }
-.accounts-pane > button { transform: scale(var(--account-focus-scale)); }
-.accounts-pane > button:focus { --account-focus-scale: 1.03; }
+/* Fork: a plain transform transition, not an animated custom property inside scale() (see the Settings rows in browse.css). */
+.accounts-rail button, .accounts-pane > button { transition: transform var(--silo-fast) ease-out, background-color var(--silo-fast) ease-out, color var(--silo-fast) ease-out, box-shadow var(--silo-fast) ease-out; }
+.accounts-pane > button { transform: scale(1); }
+.accounts-pane > button:focus { transform: scale(1.03); }
 .accounts-rail button:is(:active, [data-pressed]), .accounts-pane > button:is(:active, [data-pressed]) { transform: scale(.98); }
 .account-card { display: flex; align-items: center; gap: 22px; }
 .accounts-pane > button.account-card { height: 128px; border: 0; box-shadow: inset 0 0 0 1px #ffffff24; }
