@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.19.0] - 2026-12-30
+
+### Features
+
+- **Accounts**: Ask which account to use when a shared TV opens ([#1356](https://github.com/threadalus/Auger-Tizen/pull/1356), [`7f27c1df`](https://github.com/threadalus/Auger-Tizen/commit/7f27c1df))
+
 ## [1.18.0] - 2026-12-30
 
 ### Features
