@@ -4,7 +4,8 @@
 
 import { hasCards, holdsCollections, type Card, type CardOverlay, type CatalogPage, type HomeSection, type UserLibrary } from "../contracts/v2/catalog.ts";
 import { markEnglishOnly } from "../i18n/direction.ts";
-import { serverText, translate } from "../i18n/translate.ts";
+import { shownLanguage } from "../i18n/language.ts";
+import { serverText, textLanguage, translate } from "../i18n/translate.ts";
 import { errorHeadline, errorMessage, type ErrorState } from "./errorState.ts";
 import type { FocusItem, View, Zone } from "./browseFocus.ts";
 import { artworkUrl, type Destination, type EpisodeSelection, type SeriesLine, browseCardDestination, destinationOf } from "./browseModel.ts";
@@ -215,6 +216,7 @@ export function artwork(className: string, reference: string | undefined, baseUr
         if (image.parentNode === box) {
             box.removeChild(image);
         }
+        failedArt.add(box);
         showFallback();
     });
     // AsyncImageView fades a loaded image in with easeOut(fastDuration) unless a decode was already in memory
@@ -230,6 +232,9 @@ export function artwork(className: string, reference: string | undefined, baseUr
     box.appendChild(image);
     return box;
 }
+
+/** Boxes whose picture did not load. A row that holds one is built again on the next visit, which asks for the picture again. */
+const failedArt = new WeakSet<Element>();
 
 /** Shows a loaded picture once it is decoded; on Home and in a library, once the rows stand still. */
 function fadeIn(image: HTMLImageElement): void {
@@ -540,6 +545,8 @@ export interface HomeHandlers {
     readonly chooseProfile: () => void;
     /** Only Home itself removes cards from Continue Watching and Next Up ("Home is the only caller with a removal handler"). */
     readonly dismisses?: boolean;
+    /** Whose rows these are, when they may be kept for its next draw. */
+    readonly keep?: object;
 }
 
 /** SF Symbol play.rectangle.on.rectangle. */
@@ -646,10 +653,29 @@ export function sectionTitle(section: HomeSection): string {
     return serverText(section.title, section.titleKey, section.titleArgs);
 }
 
+interface KeptRow {
+    readonly key: string;
+    readonly section: HomeSection;
+    readonly titles: readonly Card[];
+    readonly block: HTMLElement;
+    readonly cards: FocusItem[];
+    overlays: CardOverlayPrefs | undefined;
+}
+
+/** Fork: Home's rows by the page they belong to, so Back from a title puts them back instead of building every card again. */
+const keptRows = new WeakMap<object, Map<string, KeptRow>>();
+
+const sameCards = (left: readonly Card[], right: readonly Card[]): boolean => left.length === right.length && left.every((card, index) => card === right[index]);
+
 export function homeView(libraries: readonly UserLibrary[], sections: readonly HomeSection[], context: ViewContext, handlers: HomeHandlers): View {
     const zones: Zone[] = [];
     const content: HTMLElement[] = [];
-    const addRow = (section: HomeSection, rowTitle: string, cards: FocusItem[], continuing: boolean): void => {
+    const before = handlers.keep === undefined ? undefined : keptRows.get(handlers.keep);
+    const kept = new Map<string, KeptRow>();
+    if (handlers.keep !== undefined) keptRows.set(handlers.keep, kept);
+    // Everything a card is drawn from besides its title. Its badges are not here: they are brought up to date on the card.
+    const look = JSON.stringify([shownLanguage(), textLanguage(), context.posterScale?.() ?? 1, spoilerSettings(context), performanceMode(), context.baseUrl, canReadArtwork()]);
+    const addRow = (section: HomeSection, rowTitle: string, cards: FocusItem[], continuing: boolean): HTMLElement => {
         // Apple `focusSection`: Up and Down between these rows stay geometric, including a row already visited.
         zones.push({ id: `section:${section.id}`, layout: "row", spatial: true, items: cards });
         const block = el("section", "browse-section home-section");
@@ -664,6 +690,7 @@ export function homeView(libraries: readonly UserLibrary[], sections: readonly H
         block.appendChild(title);
         block.appendChild(zoneNode("browse-row", cards));
         content.push(block);
+        return block;
     };
     // Server order is the profile's order; featured rows render as ordinary rows (Apple HomeViewModel).
     for (const { section, continuing, layout, cards: titles } of homeRows(sections)) {
@@ -676,13 +703,25 @@ export function homeView(libraries: readonly UserLibrary[], sections: readonly H
         }
         // silo-apple 5afe0e71 TVSkylineSectionFeed.libraryId(of:): the page's library, else the one library the row names. Its Explore all page stays Home's.
         const libraryId = context.libraryId ?? section.libraryId;
+        const key = JSON.stringify([look, rowTitle, layout, libraryId]), overlays = context.cardOverlays?.();
+        const old = before?.get(section.id);
+        if (old !== undefined && !kept.has(section.id) && old.key === key && old.section === section && sameCards(old.titles, titles)
+            && !old.cards.some(card => card.element.firstElementChild !== null && failedArt.has(card.element.firstElementChild))) {
+            if (continuing || old.overlays !== overlays) refreshCardBadges(old.block);
+            old.overlays = overlays;
+            kept.set(section.id, old);
+            zones.push({ id: `section:${section.id}`, layout: "row", spatial: true, items: old.cards });
+            content.push(old.block);
+            continue;
+        }
         const cards = cardItems(titles, { ...context, ...(libraryId === undefined ? {} : { libraryId }), continueWatching: continuing, homeRow: section.sectionType, homeDismissals: handlers.dismisses === true, cardLayout: layout, homeCaptions: true, seriesYears: true, preview: (card) => context.preview?.(card, rowTitle, continuing, section.featured === true) });
         // A row of only books, podcasts or other media this client does not browse is left out.
         if (cards.length === 0) {
             continue;
         }
         if (!showsWholeSection(section) && handlers.canExpand?.(section) !== false) cards.push(exploreAllCard(rowTitle, `expand:${section.id}`, layout === "thumbnail", () => handlers.expand(section)));
-        addRow(section, rowTitle, cards, continuing);
+        const block = addRow(section, rowTitle, cards, continuing);
+        kept.set(section.id, { key, section, titles, block, cards, overlays });
     }
     if (zones.length === 0 && handlers.dismisses === true) {
         // Apple HomeView: EmptyStateView under a page focus owner whose Up goes to the top bar.
