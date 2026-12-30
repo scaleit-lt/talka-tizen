@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.23.0] - 2026-12-30
+
+### Features
+
+- **Live TV**: Play 4K live channels in full quality ([#1382](https://github.com/threadalus/Auger-Tizen/pull/1382), [`f17c0c58`](https://github.com/threadalus/Auger-Tizen/commit/f17c0c58))
+
 ## [1.22.0] - 2026-12-30
 
 ### Features
