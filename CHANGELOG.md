@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.17.2] - 2026-12-30
+
+### Fixes
+
+- **Details**: Distinguish missing and existing trailers ([#1359](https://github.com/threadalus/Auger-Tizen/pull/1359), [`5af6719e`](https://github.com/threadalus/Auger-Tizen/commit/5af6719e))
+
 ## [1.17.1] - 2026-12-29
 
 ### Fixes
