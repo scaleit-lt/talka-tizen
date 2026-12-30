@@ -6,7 +6,7 @@ import type { Card, CatalogPage } from "../contracts/v2/catalog.ts";
 import { textLanguage } from "../i18n/translate.ts";
 import type { FocusItem, Zone } from "./browseFocus.ts";
 import { cardItem, type ViewContext } from "./browseViews.ts";
-import { appendToRows, restFarRows, restsFarRows } from "./farRows.ts";
+import { appendToRows, restFarRows, restNewRows, restsFarRows } from "./farRows.ts";
 import { SPINNER_ICON } from "./requestsScene.ts";
 import { el } from "./screen.ts";
 
@@ -69,7 +69,7 @@ export function feedGrid(owner: object, page: CatalogPage, context: ViewContext,
     feed.node.style.setProperty("--grid-columns", String(columns));
     feed.node.style.width = `${gridWidth ?? feedGridWidth(columns, scale)}px`;
     feed.more = more;
-    const added = page.items.slice(feed.cards.length);
+    const added = page.items.slice(feed.cards.length), groups = feed.node.children.length;
     for (const card of added) {
         feed.cards.push(card);
         const item = cardItem(card, { ...context, homeCaptions: true, overlays, posterWidth });
@@ -78,7 +78,11 @@ export function feedGrid(owner: object, page: CatalogPage, context: ViewContext,
         if (rows === undefined) feed.node.appendChild(item.element);
         else appendToRows(feed.node, item.element, rows);
     }
-    if (feed.rows !== undefined) restFarRows(feed.node);
+    if (feed.rows !== undefined) {
+        // The first page fills the screen and what one press reaches; a later one starts below the rows still to come.
+        if (added.length > 0) restNewRows(feed.node, groups, groups === 0 ? 3 : 1, feed.rows);
+        restFarRows(feed.node);
+    }
     // Leave the armed observer alone while a page is in flight. Recreating it would see the same end and read again.
     if (!busy) watchEnd(feed, page.nextCursor !== undefined, lead);
     const spinner = busy && feed.items.length > 0 ? [loadingMore()] : [];

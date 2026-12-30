@@ -2885,3 +2885,25 @@ journey("Back from a title puts the same Home rows back, with focus where it was
     await tv.eventually(async () => await tv.page.locator(".feed-rows-far").count() === 0, "rows that rested are drawn again");
     assert.deepEqual(await look(), before);
 });
+
+journey("a library read while Home rests opens on its rows at once and is not read twice", async tv => {
+    const paths = (): string[] => tv.fake.requests.map(request => request.path).filter(path => /^\/library\/[^/]+\/sections/.test(path));
+    const sections = (): number => paths().length;
+    assert.equal(sections(), 0, "nothing is read ahead while Home has only just opened");
+    await tv.jump(1600);
+    await tv.eventually(async () => sections() > 0 && tv.pendingReplies === 0, "the library is read ahead");
+    // The first frame after the press already holds the titles: no loading page in between.
+    const views = await tv.page.evaluate(() => {
+        const seen: (string | undefined)[] = [];
+        const root = document.querySelector<HTMLElement>(".browse")!;
+        const watch = new MutationObserver(() => { seen.push(root.dataset.view); });
+        watch.observe(root, { attributes: true, attributeFilter: ["data-view"] });
+        const tab = document.querySelector<HTMLElement>('.browse-nav [data-focus="movies"]')!;
+        tab.focus(); tab.click();
+        return new Promise<(string | undefined)[]>(done => { requestAnimationFrame(() => { done([...seen, root.dataset.view]); }); });
+    });
+    assert.ok(views.every(view => view !== "library:loading"), `no loading page: ${views.join(", ")}`);
+    assert.match(String(views.at(-1)), /^library:/);
+    await afterPaint(tv);
+    assert.equal(new Set(paths()).size, sections(), "the page shown is the one read ahead");
+});

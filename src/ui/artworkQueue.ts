@@ -2,6 +2,8 @@
 // picture in, on the same chip that draws the rows sliding. A screenful arriving during a move held up its frames, so pictures wait here for
 // the gap after a move, the ones on screen first and a few at a time.
 
+import { timed } from "../freezeLog.ts";
+
 /** How long after a press the rows are still sliding (skylineScroll.ts `glide`, 200 ms), with a frame to spare. */
 const MOVE_MS = 215;
 /** Pictures shown together: one paint for all of them. */
@@ -35,6 +37,24 @@ export async function rowsStill(limit = Infinity): Promise<void> {
         if (left <= 0) return;
         await rest(left);
     }
+}
+
+/** Without a press for this long, nobody is moving about. */
+const CALM_MS = 2000;
+
+/** Runs work that holds up the whole interface once nobody has pressed a key for a while, or as the app goes to the background. */
+export function whenCalm(work: () => void): void {
+    let done = false;
+    const run = (): void => { if (done) return; done = true; document.removeEventListener("visibilitychange", hidden); timed("save", work); };
+    const hidden = (): void => { if (document.hidden) run(); };
+    document.addEventListener("visibilitychange", hidden);
+    const asked = now();
+    const wait = (): void => {
+        if (done) return;
+        const left = Math.max(pressed, asked) + CALM_MS - now();
+        if (left <= 0) run(); else window.setTimeout(wait, left);
+    };
+    wait();
 }
 
 let turn: Promise<unknown> = Promise.resolve();

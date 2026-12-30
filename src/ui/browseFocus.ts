@@ -8,6 +8,8 @@
 // brings lost focus back.
 // The sign-in ScreenHost moves through one list; grids and stacked rows need two dimensions.
 
+import { scrolledAside } from "./inlineAxis.ts";
+import { timed } from "../freezeLog.ts";
 import { noteRows, restsNow } from "./farRows.ts";
 import { readsInlineRightToLeft, startOffset, startsAtOrPast } from "./inlineAxis.ts";
 import { remoteKey } from "./keys.ts";
@@ -163,7 +165,8 @@ export class FocusHost {
     /** Save before hiding library chrome can resize and clamp the viewport. */
     holdVisit(): void {
         if (this.view === undefined || this.view.ready === false) return;
-        this.remember(visitKey(this.view));
+        const view = this.view;
+        timed("read layout", () => { this.remember(visitKey(view)); });
         this.visitHeld = true;
     }
 
@@ -188,12 +191,11 @@ export class FocusHost {
             this.clearTransition();
             this.scroll.stop();
         }
-        if (animate) {
+        if (animate) timed("page copy", () => {
             const outgoing = document.createElement("div");
             outgoing.className = [...this.container.classList].filter((name) => name !== "browse").concat("skyline-route-outgoing").join(" ");
-            for (const child of this.container.childNodes) outgoing.appendChild(child.cloneNode(true));
-            const originals = Array.from(this.container.querySelectorAll<HTMLElement>(".skyline-content, .browse-row"));
-            const copies = Array.from(outgoing.querySelectorAll<HTMLElement>(".skyline-content, .browse-row"));
+            const view = this.container.getBoundingClientRect(), scrolled: [HTMLElement, number, number][] = [];
+            for (const child of this.container.childNodes) outgoing.appendChild(copyShown(child, view, scrolled));
             outgoing.setAttribute("aria-hidden", "true");
             // Chrome stays mounted in the live container and must remain above the snapshot.
             outgoing.querySelectorAll(".browse-nav, .skyline-selector, .skyline-dropdown-scrim").forEach((node) => node.remove());
@@ -204,16 +206,11 @@ export class FocusHost {
                 node.setAttribute("tabindex", "-1");
             });
             this.container.parentElement?.appendChild(outgoing);
-            copies.forEach((node, index) => {
-                const original = originals[index];
-                if (original === undefined) return;
-                node.scrollTop = original.scrollTop;
-                node.scrollLeft = original.scrollLeft;
-            });
+            for (const [node, top, left] of scrolled) { node.scrollTop = top; node.scrollLeft = left; }
             outgoing.scrollTop = this.container.scrollTop;
             this.outgoing = outgoing;
             this.transitionTimer = window.setTimeout(() => this.clearTransition(), 200);
-        }
+        });
         // Keep the original scroll timing through inbox repaints. Details also needs the original
         // direction because the old focused node can disappear during the repaint.
         const inbox = view.name === "notifications";
@@ -228,7 +225,7 @@ export class FocusHost {
         const previousZone = view.zones.find(zone => zone.id === previous?.zone.id);
         const nearby = previous === undefined || previous.item.quickAction === undefined || previousZone?.items.some(item => item.key === previous.item.key)
             ? undefined : previousZone?.items[Math.min(previous.index, previousZone.items.length - 1)];
-        if (!this.visitHeld && previousView !== undefined && previousView.ready !== false) this.remember(visitKey(previousView));
+        if (!this.visitHeld && previousView !== undefined && previousView.ready !== false) timed("read layout", () => { this.remember(visitKey(previousView)); });
         this.visitHeld = false;
         const visit = this.visits.get(visitKey(view));
         if (!sameVisit) {
@@ -251,7 +248,7 @@ export class FocusHost {
         const mirrored = MIRRORED_VIEW.test(view.name) || this.container.classList.contains("library-browse");
         for (const node of view.content) { if (node.hasAttribute("data-chrome")) continue; if (mirrored) node.removeAttribute("dir"); else node.setAttribute("dir", "ltr"); }
         view.afterPlace?.();
-        this.applyVisit(visit);
+        timed("new layout", () => { this.applyVisit(visit); });
         const restoring = !sameVisit && visit !== undefined;
         const target = focus ?? (restoring ? this.memoryTarget() : undefined);
         const item = target === undefined ? undefined : view.zones.find(zone => zone.id === target.zone)?.items.find(candidate => candidate.key === target.key);
@@ -387,7 +384,7 @@ export class FocusHost {
         const panels = this.container.classList.contains("settings") ? new Map<string, number>() : new Map(this.visits.get(key)?.panels);
         this.container.querySelectorAll<HTMLElement>(SCROLL_PANELS).forEach(panel => panels.set(panel.dataset.scrollKey ?? "", panel.scrollTop));
         this.visits.set(key, { memory: new Map(this.memory), lastZone: this.lastZone, contentZone: this.contentZone, top: this.viewport().scrollTop, rows: new Map(Array.from(this.container.querySelectorAll<HTMLElement>(".browse-row")).map((row, index) => [this.rowKey(row, index), restsNow(row) ? 0 : row.scrollLeft])), panels });
-        if (this.view?.name === "home") noteRows(this.container, this.viewport());
+        if (this.container.querySelector(".home-section") !== null) noteRows(this.container, this.viewport());
     }
 
     private applyVisit(visit: VisitSnapshot | undefined): void {
@@ -1033,6 +1030,31 @@ function stepWithin(zone: Pick<Zone, "layout" | "columns">, count: number, index
 /** Makes `nodes` the container's children; a node already in its place is not moved, so it keeps focus. */
 /** The views that follow the page's direction: Home, For You, section catalogs (`homeSection:`, `libraryResults:`), Library views (`library:`), Collection detail (`results:`), Box Set detail (`boxSet:`), Search, Requests, Calendar, Settings, Change Account and its sibling screens, Details pages and their seasons (`item:` and `season:`), Audiobooks (`audiobook:`), the Watchlist, Favorites and History pages (`personal:`), the Person page (`person:`), and a library's Browse page (`library-browse`). */
 const MIRRORED_VIEW = /^(home(:|$)|for_you(:|$)|homeSection:|library:|libraryResults:|results:|item:|audiobook:|boxSet:|season:|search$|requests:|calendar$|live:|settings(:|$)|rows-editor$|watchParty:|personal:|person:|accounts-|change-account$|account-expired$)/;
+
+/**
+ * Fork: a copy of what is on screen, for the fade. A row or card out of sight becomes an empty box of its size, so leaving Home or a long
+ * library does not build hundreds of cards that nobody sees.
+ */
+function copyShown(node: Node, view: DOMRect, scrolled: [HTMLElement, number, number][]): Node {
+    const copy = node.cloneNode(false);
+    if (node instanceof HTMLElement && node.matches(".skyline-content, .browse-row") && (node.scrollTop !== 0 || scrolledAside(node))) scrolled.push([copy as HTMLElement, node.scrollTop, node.scrollLeft]);
+    const cards = node instanceof HTMLElement && node.matches(".skyline-content, .home-section, .browse-row, .browse-grid, .feed-rows");
+    for (const child of node.childNodes) {
+        if (!cards || !(child instanceof HTMLElement)) { copy.appendChild(cards || holdsRows(child) ? copyShown(child, view, scrolled) : child.cloneNode(true)); continue; }
+        const box = child.getBoundingClientRect();
+        const away = box.width === 0 || box.height === 0 || box.bottom < view.top - 40 || box.top > view.bottom + 40 || box.right < view.left - 40 || box.left > view.right + 40;
+        if (!away || !child.matches(".home-section, .browse-card, .feed-rows")) { copy.appendChild(holdsRows(child) ? copyShown(child, view, scrolled) : child.cloneNode(true)); continue; }
+        const blank = child.cloneNode(false) as HTMLElement;
+        blank.style.boxSizing = "border-box";
+        blank.style.width = `${child.offsetWidth}px`;
+        blank.style.height = `${child.offsetHeight}px`;
+        blank.style.visibility = "hidden";
+        copy.appendChild(blank);
+    }
+    return copy;
+}
+
+const holdsRows = (node: Node): boolean => node instanceof HTMLElement && (node.matches(".skyline-content, .browse-row, .browse-grid") || node.querySelector(".browse-row, .browse-grid") !== null);
 
 function place(container: HTMLElement, nodes: readonly HTMLElement[]): void {
     // Remove replaced siblings first so retained focus/press hosts never need a DOM move.

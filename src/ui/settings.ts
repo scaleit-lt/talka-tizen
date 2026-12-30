@@ -1,3 +1,4 @@
+import { freezeLines, freezeLogOn, setFreezeLog, slowAnswers } from "../freezeLog.ts";
 import { mountLiveTest } from "../player/liveTVScreen.ts";
 import type { PlayerPlatform } from "../player/startPlayback.ts";
 import type { NativeSession } from "../session/session.ts";
@@ -111,6 +112,14 @@ function meter(value: number, minimum: number): HTMLElement {
     const count = value === 0 ? 0 : Math.max(1, Math.round(10 * (value - minimum) / (100 - minimum)));
     for (let i = 0; i < 10; i++) track.appendChild(el("span", i < count ? "filled" : ""));
     return track;
+}
+
+/** Fork: the freeze record as lines of text, to be read or photographed. */
+function freezeNotes(): string {
+    if (!freezeLogOn()) return "Turn this on, use the app for a few minutes, then come back here to see where it stood still.";
+    const lines = freezeLines().map(line => `${line.where} (${line.count}x): press ${line.press} ms, pause ${line.pause} ms · ${line.work}`);
+    const slow = slowAnswers().map(([path, ms]) => `${path} ${ms} ms`);
+    return [`Version ${APP_VERSION}`, ...(lines.length === 0 ? ["Nothing over 50 ms yet."] : lines), ...(slow.length === 0 ? [] : ["Slowest answers from Silo:", ...slow])].join("\n");
 }
 
 export function mountSettings(root: HTMLElement, session: NativeSession, close: (hiddenChanged: boolean, titleArt?: boolean, rowsChanged?: boolean) => void, launch?: ProfileLaunch, actions?: SettingsActions, accounts?: (back: () => void) => void, spoilers?: EpisodeSpoilerPreferences, experimental?: ExperimentalFeatures, themeMusic?: ThemeMusicPreferences, appLanguage?: AppLanguagePreferences, diagnostics?: DiagnosticsCollector, sendDiagnostics?: (collector: DiagnosticsCollector, signal: AbortSignal, category?: DiagnosticsCategory) => Promise<DiagnosticsSendResult>): SettingsScreen {
@@ -949,6 +958,12 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             const clear = actionButton("clear-diagnostics", "Clear Session Log", () => { diagnosticsCollector.clear(); diagnosticsStatus = { kind: "ok", text: "Session log cleared." }; render({ zone: "settings-rows", key: "send-diagnostics" }); });
             clear.element.classList.add("settings-server-action");
             clear.element.prepend(navigationIcon("reset"));
+            // Fork: what the TV itself measures while the viewer moves about (freezeLog.ts), read off this page.
+            const freezes = button("freeze-log", "Record Freezes", () => { setFreezeLog(!freezeLogOn()); render({ zone: "settings-rows", key: "freeze-log" }); });
+            toggle(freezes, freezeLogOn());
+            const freezeNote = el("p", "settings-value", freezeNotes());
+            freezeNote.style.whiteSpace = "pre-line";
+            captions.set("freeze-log", "Notes where the app stands still. Kept on this TV until the app closes, never sent.");
             const platform = actions?.livePlatform;
             const play = (): void => {
                 if (!platform) return;
@@ -962,13 +977,15 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                     render({ zone: "settings-rows", key: "send-diagnostics" });
                 });
             };
-            rows.push({ ...send, play }, share, autoToggle, clear);
+            rows.push({ ...send, play }, share, autoToggle, clear, freezes);
             body.append(
                 send.element,
                 share.element,
                 autoToggle.element,
                 disclosure,
                 clear.element,
+                freezes.element,
+                freezeNote,
             );
             if (diagnosticsStatus !== undefined) {
                 const note = el("p", diagnosticsStatus.kind === "error" ? "browse-text browse-error settings-warning" : "settings-value", diagnosticsStatus.text);

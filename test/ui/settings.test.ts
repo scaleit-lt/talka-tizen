@@ -76,7 +76,7 @@ for (const full of [true, false]) test(`Settings inventory on a ${full ? "fully 
         playback: full ? [...playback, "buffering-mode", "learned-limit", "connection-speed", "audio", "next-episode", "skip-intros", "skip-recaps", "skip-credits", "still-watching", ...video, "hdr", "reset-playback"] : [...playback, "audio", "still-watching"],
         subtitles: full ? subtitles : [],
         accountServer: ["manage-servers"],
-        supportAbout: ["send-diagnostics", "share-diagnostics", "auto-diagnostics", "clear-diagnostics", "privacy", "acknowledgements"],
+        supportAbout: ["send-diagnostics", "share-diagnostics", "auto-diagnostics", "clear-diagnostics", "freeze-log", "privacy", "acknowledgements"],
     };
     try {
         if (full) {
