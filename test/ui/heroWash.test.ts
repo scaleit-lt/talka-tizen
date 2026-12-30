@@ -135,8 +135,8 @@ test("the wash keeps its physical corners in a right-to-left page, as Apple's bi
     } finally { await tab.context().close(); }
 });
 
-/** What the wash shows at five points, as RGB triples: the middle and near each corner. */
-const VISIBLE = `(wash => { const canvas = wash.element.querySelector("canvas"); return [[.5, .5], [.04, .07], [.96, .93], [.04, .93], [.96, .07]].flatMap(([x, y]) => Array.from(canvas.getContext("2d").getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1).data).slice(0, 3)); })`;
+/** What the wash shows, read through a copy because its canvas takes finished bitmaps, at five points, as RGB triples: the middle and near each corner. */
+const VISIBLE = `(wash => { const shown = wash.element.querySelector("canvas"), canvas = document.createElement("canvas"); canvas.width = shown.width; canvas.height = shown.height; canvas.getContext("2d").drawImage(shown, 0, 0); return [[.5, .5], [.04, .07], [.96, .93], [.04, .93], [.96, .07]].flatMap(([x, y]) => Array.from(canvas.getContext("2d").getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1).data).slice(0, 3)); })`;
 
 test("a new wash blends from the old one on one small canvas, along CSS ease-in-out, and stops drawing at 0.7 s", async () => {
     const tab = await page();
@@ -232,8 +232,13 @@ test("hero wash skips the top-trailing corner for wide backdrops and draws corne
                 srcContext.fillStyle = "#ff4422";
                 srcContext.fillRect(0, 0, source.width, source.height);
             }
-            const samplePoint = (canvas: HTMLCanvasElement, x: number, y: number): number[] =>
-                Array.from(canvas.getContext("2d")?.getImageData(Math.floor(x * canvas.width / 1920), Math.floor(y * canvas.height / 1080), 1, 1).data ?? []).slice(0, 3);
+            const samplePoint = (shown: HTMLCanvasElement, x: number, y: number): number[] => {
+                const canvas = document.createElement("canvas");
+                canvas.width = shown.width;
+                canvas.height = shown.height;
+                canvas.getContext("2d")?.drawImage(shown, 0, 0);
+                return Array.from(canvas.getContext("2d")?.getImageData(Math.floor(x * canvas.width / 1920), Math.floor(y * canvas.height / 1080), 1, 1).data ?? []).slice(0, 3);
+            };
 
             const shown = (options: Parameters<InstanceType<typeof fixture.HeroWash>["show"]>[2]): HTMLCanvasElement => {
                 const wash = new fixture.HeroWash({ now: () => 0, schedule: () => () => undefined });

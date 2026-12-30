@@ -57,6 +57,8 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t:
     };
 }
 
+/** `easeOutCubic` as a CSS curve. */
+const EASE_OUT_CUBIC = "cubic-bezier(0.33, 1, 0.68, 1)";
 const easeOutCubic = (progress: number): number => 1 - Math.pow(1 - progress, 3);
 
 /**
@@ -98,6 +100,7 @@ export class SkylineScroll {
     private readonly settingsPaneHeights = new WeakMap<HTMLElement, number>();
     private settingsStop = "";
     private readonly frames = new Map<HTMLElement, number>();
+    private readonly glides = new WeakMap<HTMLElement, Animation>();
     private readonly targets = new WeakMap<HTMLElement, { left: number; top: number }>();
     private readonly motions = new WeakMap<HTMLElement, Motion>();
     /** The focus direction of the reveal now calling `move`, when it chose its anchor by it. */
@@ -185,6 +188,40 @@ export class SkylineScroll {
         }
         if (previous === undefined) node.dispatchEvent(new Event(SCROLL_START_EVENT));
         this.run(node, { fromLeft, fromTop, left, top, start: performance.now(), duration, ease, ...(this.revealUp === undefined ? {} : { up: this.revealUp }) });
+    }
+
+    /** How far a glide under way still holds a row from where the layout has it. */
+    private glideOffset(row: HTMLElement): number {
+        const state = this.glides.get(row)?.playState;
+        if (state === undefined || state === "finished" || state === "idle") return 0;
+        // "matrix(1, 0, 0, 1, 0, y)" for a slide up or down; Tizen 5 has no DOMMatrixReadOnly.
+        const values = /^matrix\((.+)\)$/.exec(getComputedStyle(row).transform)?.[1]?.split(",") ?? [];
+        return Number(values[5] ?? 0);
+    }
+
+    /**
+     * Fork: Home's move between rows. `move` scrolls on every frame, so each frame waits for the page to lay out, paint and commit. This one
+     * scrolls once, to where the move ends, and slides the rows there from where they were seen: the same distance, time and curve, run by the
+     * compositor from layers the rows keep (`will-change`, browse.css), so pictures and text arriving meanwhile cannot hold a frame up.
+     */
+    private glide(viewport: HTMLElement, top: number): void {
+        const rows = Array.from(viewport.children).filter((node): node is HTMLElement => node instanceof HTMLElement);
+        const first = rows[0];
+        if (first === undefined) return;
+        const offset = this.glideOffset(first), from = viewport.scrollTop;
+        if (Math.abs(from - top) >= 1) viewport.scrollTop = top;
+        const moved = viewport.scrollTop - from;
+        // Sideways moves reveal the same row again and leave a glide under way alone.
+        if (moved === 0) return;
+        this.dropGlide(viewport);
+        if (reducedMotion()) return;
+        viewport.dispatchEvent(new Event(SCROLL_START_EVENT));
+        for (const row of rows) this.glides.set(row, row.animate([{ transform: `translateY(${moved + offset}px)` }, { transform: "translateY(0)" }], { duration: 200, easing: EASE_OUT_CUBIC }));
+    }
+
+    /** Puts the rows where the layout has them: for a viewport about to be scrolled somewhere else than where its glide ends. */
+    dropGlide(viewport: HTMLElement): void {
+        for (const row of Array.from(viewport.children)) if (row instanceof HTMLElement) this.glides.get(row)?.cancel();
     }
 
     /** The move `node` is making now. */
@@ -418,7 +455,9 @@ export class SkylineScroll {
         // and a Requests row, so the focused row's top sits on the band's top.
         const aligned = element.closest<HTMLElement>(".requests-row") ?? element.closest<HTMLElement>(".skyline-home .home-section");
         if (aligned !== null) {
-            this.move(viewport, 0, viewport.scrollTop + aligned.getBoundingClientRect().top - bounds.top);
+            const top = viewport.scrollTop + aligned.getBoundingClientRect().top - bounds.top - this.glideOffset(aligned);
+            if (aligned.matches(".home-section") && this.planned === undefined) this.glide(viewport, top);
+            else this.move(viewport, 0, top);
             return;
         }
         if (viewport.matches(".settings-pane.settings-controls")) {

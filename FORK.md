@@ -8,4 +8,10 @@ What is different, all with Performance Mode off and the look unchanged:
 - Home's backdrop is read, cropped, faded and sampled for its colours in a worker (`src/heroArtWorker.ts`), not while the remote is being answered.
 - The page colours blend on one small canvas (`HeroWash` in `src/ui/heroBackdrop.ts`) instead of two full-screen pictures.
 - Continue Watching no longer draws full-size backdrops on small cards.
-- A focused Settings row changes colour but no longer grows by 1.2%, which is the likely cause of the row stretching over its neighbours on a QE65QN95C.
+- A focused Settings row changes colour but no longer grows by 1.2%, which fixed the row stretching over its neighbours on a QE65QN95C.
+- Moving between Home's rows scrolls once and slides the rows there on their own layers (`glide` in `src/ui/skylineScroll.ts`), so work on the page cannot hold a frame up.
+- The page colours reach the screen as finished bitmaps, so a colour change no longer repaints the whole page.
+- A focused card's ring, shadow and caption glow appear at once instead of fading over 0.12 s. The card still grows smoothly.
+- Home is built once when a profile is opened. The badge settings, and the badges of Continue Watching, are kept on the TV from the last visit
+  (`presentationSettings.ts`, `homeEnrichment.ts`); a new answer changes the badges on the cards already there (`refreshCardBadges`), and rows
+  that come back the same from the server are left alone.

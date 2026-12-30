@@ -4359,17 +4359,36 @@ browseTest("Skyline keeps bounded type tabs and a passive marquee whose text fol
     assert.equal(tv.fake.requests.length, reads);
 });
 
-browseTest("row scrolling has intermediate frames without delaying focus", async (tv) => {
-    await tv.page.clock.pauseAt(await tv.page.evaluate(() => Date.now() + 1000));
-    await tv.page.evaluate(() => { document.querySelector(".browse")?.setAttribute("data-probe", "scroll"); });
+browseTest("a move between Home rows scrolls once and slides the rows there on their own layers without delaying focus", async (tv) => {
+    const state = () => tv.page.locator(".browse .skyline-content").evaluate(node => {
+        const rows = Array.from(node.querySelectorAll<HTMLElement>(":scope > .home-section"));
+        const focused = document.activeElement?.closest<HTMLElement>(".home-section");
+        return {
+            top: node.scrollTop,
+            focusedTop: focused == null ? undefined : focused.offsetTop,
+            layers: rows.every(row => getComputedStyle(row).willChange === "transform"),
+            // The page's own script must not take part: one animation of the transform for each row, which the compositor runs.
+            slides: rows.map(row => row.getAnimations().map(animation => {
+                const effect = animation.effect as KeyframeEffect, frames = effect.getKeyframes();
+                return { duration: effect.getTiming().duration, from: new DOMMatrixReadOnly(String(frames[0]?.transform)).m42, to: String(frames.at(-1)?.transform), keys: frames.every(frame => "transform" in frame && !("opacity" in frame)) };
+            })),
+        };
+    });
+    const start = await state();
+    assert.equal(start.layers, true);
+    // Read in the press's own turn, before the 200 ms have passed.
+    await tv.page.evaluate(() => { const animate = Element.prototype.animate; Element.prototype.animate = function (...args) { const animation = animate.apply(this, args); if (this.matches(".home-section")) animation.pause(); return animation; }; });
     await press(tv, "ArrowDown");
     assert.equal(await tv.focused(), "series:s1");
-    const start = await tv.page.locator(".browse .skyline-content").evaluate((node) => node.scrollTop);
-    await tv.page.clock.runFor(80);
-    const middle = await tv.page.locator(".browse .skyline-content").evaluate((node) => node.scrollTop);
-    await tv.page.clock.runFor(300);
-    const end = await tv.page.locator(".browse .skyline-content").evaluate((node) => node.scrollTop);
-    assert.ok(start < middle && middle < end, `${start} < ${middle} < ${end}`);
+    const moved = await state();
+    assert.ok(moved.top > start.top);
+    assert.ok(Math.abs(moved.top - (moved.focusedTop ?? 0)) <= 1, "the row is already where the move ends");
+    for (const slides of moved.slides) assert.deepEqual(slides, [{ duration: 200, from: moved.top - start.top, to: "translateY(0px)", keys: true }], "each row starts from where it was seen");
+    // Up again while the rows are still on their way: the way back starts from there, not from the end of the move.
+    await press(tv, "ArrowUp");
+    const back = await state();
+    assert.equal(back.top, start.top);
+    for (const slides of back.slides) assert.equal(slides[0]?.from, 0, "the rows had not moved yet, so there is no way to go");
 });
 
 browseTest("Continue Watching keeps landscape geometry when backdrop or progress metadata is missing", async (tv) => {

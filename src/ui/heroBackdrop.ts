@@ -328,6 +328,10 @@ export class HeroWash {
     /** The page as it was when the fade began, while one runs. */
     private from: HTMLCanvasElement | undefined;
     private fadeStart = 0;
+    /** Where the blend is drawn when the page can be handed finished bitmaps; undefined means it is drawn on the page's canvas. */
+    private readonly buffer = typeof OffscreenCanvas === "function" && "transferToImageBitmap" in OffscreenCanvas.prototype ? new OffscreenCanvas(1, 1) : undefined;
+    /** The page's canvas as a bitmap receiver. */
+    private receiver: ImageBitmapRenderingContext | undefined;
 
     constructor(clock: Clock) {
         this.clock = clock;
@@ -339,6 +343,7 @@ export class HeroWash {
         this.target = undefined;
         this.from = undefined;
         this.shown = undefined;
+        this.receiver = undefined;
         this.element.replaceChildren();
     }
 
@@ -379,6 +384,10 @@ export class HeroWash {
         if (this.from !== undefined) this.cancel = this.clock.schedule(() => this.step(), Math.min(WASH_STEP_MILLISECONDS, left));
     }
 
+    /**
+     * Fork: each step is drawn off the page and handed over as a finished bitmap (`bitmaprenderer`), which the compositor stretches itself. A
+     * 2D canvas this small is painted as page content, so every step rasterised the whole 1920 x 1080 page again while the rows were moving.
+     */
     private paint(): void {
         const target = this.target;
         if (target === undefined) return;
@@ -388,10 +397,14 @@ export class HeroWash {
             shown = el("canvas", "skyline-wash-bitmap");
             shown.style.cssText = target.canvas.style.cssText;
             this.shown = shown;
+            this.receiver = this.buffer === undefined ? undefined : shown.getContext("bitmaprenderer") ?? undefined;
             this.element.replaceChildren(shown);
         }
+        // The canvas on the page says its size too: a new fade starts from a copy of it.
         if (shown.width !== width || shown.height !== height) { shown.width = width; shown.height = height; }
-        const context = shown.getContext("2d");
+        const buffer = this.receiver === undefined ? shown : this.buffer ?? shown;
+        if (buffer.width !== width || buffer.height !== height) { buffer.width = width; buffer.height = height; }
+        const context = buffer.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
         if (context === null) { shown.style.background = "#000"; return; }
         if (this.from !== undefined) {
             context.drawImage(this.from, 0, 0, width, height);
@@ -399,6 +412,7 @@ export class HeroWash {
         }
         context.drawImage(target.canvas, 0, 0);
         context.globalAlpha = 1;
+        if (this.receiver !== undefined && this.buffer !== undefined) this.receiver.transferFromImageBitmap(this.buffer.transferToImageBitmap());
     }
 }
 

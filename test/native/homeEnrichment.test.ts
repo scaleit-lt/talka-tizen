@@ -363,3 +363,24 @@ test("hero enrichment state transitions from notStarted through loading to compl
     await cwServer.drain();
     assert.equal(cwEnrichment.enrichmentState(cwCard, true), "completed");
 });
+
+test("Continue Watching shows the saved files of the last visit until this visit's reads land", async () => {
+    let stored: string | null = null;
+    const store = { read: () => stored, write: (value: string) => { stored = value; } };
+    const title = card("movie:kept", { progressUpdatedAt: "r1" });
+    const visit = async (resolution: string): Promise<{ before: string | undefined; after: string | undefined }> => {
+        const server = new DetailServer(), clock = new ManualClock();
+        server.details.set("movie:kept", { versions: [{ file_id: "f1", resolution, codec_audio: "aac", audio_tracks: [] }], user_data: { last_file_id: "f1" } });
+        const enrichment = new HomeEnrichment(server.read, () => undefined, () => undefined, (fn, ms) => clock.schedule(fn, ms), store);
+        const before = enrichment.savedFile(title)?.overlay.resolution;
+        enrichment.present([{ cards: [title], continuing: true }], false);
+        await settle();
+        await server.drain();
+        return { before, after: enrichment.savedFile(title)?.overlay.resolution };
+    };
+    assert.deepEqual(await visit("1080p"), { before: undefined, after: "1080p" });
+    assert.deepEqual(await visit("2160p"), { before: "1080p", after: "2160p" });
+    assert.deepEqual(await visit("2160p"), { before: "2160p", after: "2160p" });
+    stored = "[[1,null]]";
+    assert.equal((await visit("1080p")).before, undefined, "an unreadable copy is ignored");
+});

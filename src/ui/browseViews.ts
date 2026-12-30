@@ -392,6 +392,14 @@ function episodeLine(card: Card): SeriesLine | undefined {
 }
 
 /** Undefined for media this client does not browse. */
+/** Fork: how each card on screen draws its badges again. */
+const cardBadges = new WeakMap<Element, () => void>();
+
+/** Fork: draws the badges of the cards in `root` again for the settings and saved files known now. The cards, their pictures and focus stay. */
+export function refreshCardBadges(root: ParentNode, cards = ".browse-card"): void {
+    root.querySelectorAll(cards).forEach(card => cardBadges.get(card)?.());
+}
+
 export function cardItem(card: Card, context: ViewContext): FocusItem | undefined {
     const chosen = context.cardDestination?.(card) ?? (card.type === "season" ? destinationOf(card) : browseCardDestination(card));
     // TVLibraryGridView.swift:225: a title opened from a library's grid carries that library.
@@ -422,12 +430,22 @@ export function cardItem(card: Card, context: ViewContext): FocusItem | undefine
         }
     }
     // Badges sit under the progress bar and the watch status, which win a shared corner.
-    const saved = continuing ? context.savedFileOverlay?.(card) : undefined;
     const scale = context.homeCaptions === true ? context.posterScale?.() ?? 1 : 1;
     const artWidth = (thumbnail ? HOME_STILL_WIDTH : context.posterWidth ?? (context.homeCaptions === true ? HOME_POSTER_WIDTH : 260)) * scale;
-    const overlays = context.overlays ?? context.cardOverlays?.();
-    const badges = overlays === undefined ? undefined : overlayLayer(saved === undefined ? card : { ...card, overlay: saved }, overlays, thumbnail ? "wide" : "poster", artWidth, context.baseUrl);
-    if (badges !== undefined) element.firstElementChild?.insertBefore(badges, element.firstElementChild.querySelector(".skyline-progress"));
+    const badges = (): HTMLElement | undefined => {
+        const overlays = context.overlays ?? context.cardOverlays?.();
+        const saved = continuing ? context.savedFileOverlay?.(card) : undefined;
+        return overlays === undefined ? undefined : overlayLayer(saved === undefined ? card : { ...card, overlay: saved }, overlays, thumbnail ? "wide" : "poster", artWidth, context.baseUrl);
+    };
+    const drawn = badges();
+    // The watch status and the watched tick are added after this, so the layer goes in front of whichever of them comes first.
+    if (drawn !== undefined) art.insertBefore(drawn, art.querySelector(".skyline-progress"));
+    cardBadges.set(element, () => {
+        const shown = art.querySelector(":scope > .card-overlays"), next = badges();
+        if (shown === null ? next === undefined : next !== undefined && shown.isEqualNode(next)) return;
+        shown?.remove();
+        if (next !== undefined) art.insertBefore(next, art.querySelector(":scope > :is(.skyline-progress, .card-watch-status, .browse-watched)"));
+    });
     // TVMediaCard.swift:237-243 draws CardWatchStatus on every poster; a still keeps EpisodeThumbCard's check (:211-225).
     const status = thumbnail ? undefined : watchStatus(card, artWidth);
     if (status !== undefined) element.firstElementChild?.appendChild(status);
@@ -641,7 +659,7 @@ export function homeView(libraries: readonly UserLibrary[], sections: readonly H
         }
         // silo-apple 5afe0e71 TVSkylineSectionFeed.libraryId(of:): the page's library, else the one library the row names. Its Explore all page stays Home's.
         const libraryId = context.libraryId ?? section.libraryId;
-        const cards = cardItems(titles, { ...context, ...(libraryId === undefined ? {} : { libraryId }), continueWatching: continuing, homeRow: section.sectionType, homeDismissals: handlers.dismisses === true, cardLayout: layout, homeCaptions: true, seriesYears: true, overlays: context.cardOverlays?.(), preview: (card) => context.preview?.(card, rowTitle, continuing, section.featured === true) });
+        const cards = cardItems(titles, { ...context, ...(libraryId === undefined ? {} : { libraryId }), continueWatching: continuing, homeRow: section.sectionType, homeDismissals: handlers.dismisses === true, cardLayout: layout, homeCaptions: true, seriesYears: true, preview: (card) => context.preview?.(card, rowTitle, continuing, section.featured === true) });
         // A row of only books, podcasts or other media this client does not browse is left out.
         if (cards.length === 0) {
             continue;

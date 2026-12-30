@@ -1694,6 +1694,24 @@ journey("Home poster badges show the registry defaults while their reads are pen
 }, catalog => enrichHome(catalog, badgeFields), (settings, tv) => { settings.overlayConfig = { enabled: false }; heldBadges = tv.fake.hold("/settings/overlay-config", true); });
 let heldBadges: { release(): void } | undefined;
 
+journey("Home opens again with last time's rows and badges, and answers that repeat them leave every card in place", async tv => {
+    await tv.eventually(async () => tv.pendingReplies === 0, "first visit answered");
+    const shown = (): Promise<{ poster: string; saved: string }> => tv.page.evaluate(selector => ({
+        poster: document.querySelector(`${selector} .card-overlays`)?.textContent ?? "", saved: document.querySelector('[data-section="resume/opaque"] [data-focus="movie:m0001"] .card-overlays')?.textContent ?? "",
+    }), POSTER);
+    await tv.eventually(async () => (await shown()).poster === "IMDb 8.5", "the administrator's badge");
+    const before = await shown();
+    const reads = tv.fake.requests.length;
+    await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
+    const first = await tv.page.evaluate(() => { const cards = [...document.querySelectorAll('[data-view="home"] .browse-card')]; (window as unknown as { keptCards: Element[] }).keptCards = cards; return cards.length; });
+    assert.ok(first > 0, "the rows are there in the mount's own turn");
+    assert.deepEqual(await shown(), before, "with their badges");
+    await tv.eventually(async () => tv.pendingReplies === 0 && tv.fake.requests.slice(reads).some(request => request.path.startsWith("/home/sections")) && tv.fake.requests.slice(reads).some(request => request.path.startsWith("/settings/overlay-config")), "second visit answered");
+    await afterPaint(tv);
+    assert.equal(await tv.page.evaluate(() => { const now = [...document.querySelectorAll('[data-view="home"] .browse-card')], kept = (window as unknown as { keptCards: Element[] }).keptCards; return now.length === kept.length && now.every((card, index) => card === kept[index]); }), true, "no card was built twice");
+    assert.ok(tv.fake.requests.slice(reads).some(request => request.path.startsWith("/catalog/items/movie%3Am0001") || request.path.startsWith("/catalog/items/movie:m0001")), "Continue Watching's saved files are still read again");
+}, catalog => enrichHome(catalog, badgeFields), settings => { settings.overlayConfig = { enabled: true, defaults: baseline }; });
+
 journey("Home reads the rested card once and sends nothing while focus is still moving", async (tv, catalog) => {
     const continuing = ["episode:s1e12", "movie:m0001"];
     // Rows can paint before Playwright records their Continue Watching detail requests.

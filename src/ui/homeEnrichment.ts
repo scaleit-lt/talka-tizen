@@ -65,6 +65,19 @@ interface Job {
     readonly listeners: Set<() => void>;
 }
 
+/** Fork: Continue Watching's badges as last drawn, kept on the TV: card id, and the saved file's own summary and marquee chips. */
+type SavedFile = { readonly overlay: CardOverlay; readonly badges: string[] };
+type KeptFiles = readonly (readonly [string, SavedFile])[];
+export interface KeptFilesStore { read(): string | null; write(value: string): void }
+
+function keptFiles(store: KeptFilesStore | undefined): Map<string, SavedFile> {
+    try {
+        const kept: unknown = JSON.parse(store?.read() ?? "null");
+        if (Array.isArray(kept)) return new Map((kept as KeptFiles).filter(([id, file]) => typeof id === "string" && typeof file.overlay === "object" && file.overlay !== null && Array.isArray(file.badges)));
+    } catch { /* Unreadable: the badges come with this visit's reads. */ }
+    return new Map();
+}
+
 /** One Browse (one server and profile) owns this; nothing here outlives it. */
 export class HomeEnrichment {
     private readonly entries = new Map<string, Entry>();
@@ -74,6 +87,9 @@ export class HomeEnrichment {
     private readonly landed: (id: string) => void;
     private readonly continuingSettled: () => void;
     private readonly schedule: Clock["schedule"];
+    private readonly store: KeptFilesStore | undefined;
+    /** Saved files of earlier visits, shown until this visit's read of the same card lands. */
+    private readonly kept: Map<string, SavedFile>;
     private cancelRest: () => void = () => undefined;
     /** The focused card's read while it waits out the rest. */
     private pendingRead: (() => void) | undefined;
@@ -84,7 +100,9 @@ export class HomeEnrichment {
     private prewarmController: AbortController | undefined;
 
     /** `landed` fills the focused marquee. `continuingSettled` redraws Continue Watching badges. */
-    constructor(read: <T>(spec: RequestSpec<T>, signal: AbortSignal) => Promise<T>, landed: (id: string) => void, continuingSettled: () => void, schedule: Clock["schedule"]) {
+    constructor(read: <T>(spec: RequestSpec<T>, signal: AbortSignal) => Promise<T>, landed: (id: string) => void, continuingSettled: () => void, schedule: Clock["schedule"], store?: KeptFilesStore) {
+        this.store = store;
+        this.kept = keptFiles(store);
         this.read = read;
         this.landed = landed;
         this.continuingSettled = continuingSettled;
@@ -117,7 +135,9 @@ export class HomeEnrichment {
         this.pump(jobs, continuing.signal, CONTINUE_WATCHING_CONCURRENCY, () => {
             if (continuing.signal.aborted) return;
             pending -= 1;
-            if (pending === 0) this.continuingSettled();
+            if (pending !== 0) return;
+            this.keep(rows);
+            this.continuingSettled();
         });
         if (!prewarmRatings) return;
         const prewarm = new AbortController();
@@ -130,6 +150,14 @@ export class HomeEnrichment {
             }
         }
         this.pump(ids.map(id => ({ id, revision: undefined })), prewarm.signal, FOR_YOU_PREWARM_CONCURRENCY);
+    }
+
+    private keep(rows: readonly HomeEnrichmentRow[]): void {
+        const files: KeptFiles = rows.filter(row => row.continuing).flatMap(row => row.cards).flatMap(card => {
+            const file = this.savedFile(card);
+            return file === undefined ? [] : [[card.id, file] as const];
+        });
+        try { this.store?.write(JSON.stringify(files)); } catch { /* The next visit reads them again. */ }
     }
 
     /** A focused card that is no title (a collection): it has no detail to read, and the previous card's wait and read end, so a late answer cannot land on it. */
@@ -365,7 +393,7 @@ export class HomeEnrichment {
     savedFile(card: Card): { overlay: CardOverlay; badges: string[] } | undefined {
         // Like Apple's slot, the last answer stays until a newer revision's read lands.
         const entry = this.entries.get(card.id);
-        if (entry === undefined) return undefined;
+        if (entry === undefined) return this.kept.get(card.id);
         const lastFileId = entry.detail.lastFileId;
         const version = lastFileId === undefined ? undefined : entry.detail.versions.find(file => file.fileId === lastFileId);
         return version === undefined ? undefined : savedFilePresentation(version, card.overlay);

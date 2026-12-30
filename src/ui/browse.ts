@@ -50,8 +50,8 @@ import { routeView } from "./browseRouteView.ts";
 import { browsableRows, shownRows } from "./recommendationsView.ts";
 import { CollectionPlacement } from "./collectionPlacement.ts";
 import { collectionRowPreview } from "./collectionCards.ts";
-import { clearArtworkCopies, homeRows, removingDismissed, removingNotInterested, removingNotInterestedFromAll, withNotInterested, type ViewContext } from "./browseViews.ts";
-import { HomeEnrichment } from "./homeEnrichment.ts";
+import { clearArtworkCopies, homeRows, removingDismissed, removingNotInterested, removingNotInterestedFromAll, refreshCardBadges, withNotInterested, type ViewContext } from "./browseViews.ts";
+import { HomeEnrichment, type KeptFilesStore } from "./homeEnrichment.ts";
 import { el } from "./screen.ts";
 import { discoveryState, libraryScope, librarySectionQuery, readDiscovery, readSections, type LibraryMode, type VideoScope } from "./libraryDiscovery.ts";
 import { arrangeWatchlist, availablePersonalFilters, matchesPersonalFilter, personalEndCanReenter, readPersonalPage, resolvePersonalFilter, type PersonalFilter } from "./personalLists.ts";
@@ -330,6 +330,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         const current = top();
         if (!playing && current !== undefined && (current.kind === "home" || current.kind === "for_you" || current.kind === "personal" || current.kind === "search" || current.kind === "person" || isSectionRoute(current) || current.kind === "libraryResults" || (current.kind === "library" && (current.discovery?.mode === "Browse" || current.discovery?.mode === "Recommended" || current.discovery?.mode === "Collections"))) && (resized || shownOverlays !== presentation.cardOverlays)) {
             shownOverlays = presentation.cardOverlays;
+            // Fork: Home's cards are all drawn from the same rows, so new badges go onto the cards on screen instead of building every row again.
+            if (current.kind === "home" && !resized) { refreshCardBadges(container); return; }
             render(host.focused());
             if (resized) host.revealFocused();
         // Apple's store is observed, so an open Details or season page follows a new answer (silo-apple 3651342 TitleArtPreferences.swift:186-188).
@@ -1193,7 +1195,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     /** Browse routes whose read in flight is a next page, not a full re-read. */
     const browseAppends = new WeakSet<Route>();
     /** Runs one read for the top route; an answer for a route or query no longer shown is dropped. */
-    const load = <T>(current: Route, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => FocusTarget | void, quiet = false, onSettled?: () => void): void => {
+    const load = <T>(current: Route, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => FocusTarget | void, quiet = false, onSettled?: () => void, alreadyShown?: () => boolean): void => {
         readStamps.set(current, notInterestedStore.stamp());
         const deferredItem = current.kind === "item" && deferredDetails.delete(current);
         const entryRevision = inputRevision;
@@ -1221,7 +1223,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     const enterContent = enterResults && inputRevision === entryRevision;
                     const lateCalendarContext = (current.kind === "item" && current.seriesContext !== undefined) || (current.kind === "season" && current.episodeId !== undefined);
                     const nextFocus = lateCalendarContext && inputRevision !== entryRevision ? host.focused() : (current.kind === "library" || (current.kind === "personal" && !quiet)) && !enterContent ? host.focused() : focus;
-                    render(nextFocus === undefined ? undefined : nextFocus);
+                    if (alreadyShown?.() === true) refreshChrome(nextFocus === undefined ? undefined : nextFocus);
+                    else render(nextFocus === undefined ? undefined : nextFocus);
                     if (enterContent) host.focusDefault();
                 }
             },
@@ -1680,14 +1683,17 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     };
     // Detail the rows don't carry. Continue Watching reads its saved file when the row loads, four at a time.
     // Every other title waits until the marquee has rested (TVFocusMarquee.loadEnrichment).
+    const savedFilesKey = `silo.savedFiles:${JSON.stringify([server.server.serverId, session.activeProfile.id])}`;
+    const savedFiles: KeptFilesStore = { read: () => options.publicStorage?.getItem(savedFilesKey) ?? null, write: value => options.publicStorage?.setItem(savedFilesKey, value) };
     const homeDetails = new HomeEnrichment((spec, signal) => session.call({ ...spec, signal, profileScoped: true }), id => { if (!torn) shell.refreshDetails(id); }, () => {
         // Continue Watching cards redraw once with saved-file badges, keeping focus where it is.
         const current = top();
         if (!torn && !playing && current !== undefined && (current.kind === "home" || isSectionRoute(current) || current.kind === "libraryResults" || (current.kind === "library" && current.discovery?.mode === "Recommended")) && presentation.cardOverlays !== undefined) {
+            if (current.kind === "home") { refreshCardBadges(container, ".home-continue-watching .browse-card"); return; }
             activeSection?.invalidate();
             render(host.focused());
         }
-    }, (fn, ms) => clock.schedule(fn, ms));
+    }, (fn, ms) => clock.schedule(fn, ms), savedFiles);
     // CollectionOwnerName: another profile's shared collection names its owner from this login's profile list, read once when a row needs it
     // (not on focus), and the shown hero is drawn again when it lands. A failed read leaves the cards without a by line (Apple's `try?` reads nil) until this screen is opened again.
     let ownerNames: ReadonlyMap<string, string> | undefined;
@@ -2164,11 +2170,15 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 const token = ++homeLoadToken;
                 homeLoadInFlight = true;
                 homeRealtime?.cancelInFlightRefresh();
+                let alreadyShown = false;
                 load(current, signal => readHomeSections(signal, artworkQuery), sections => {
                     const focus = host.focused();
                     const libraries = pendingHomeLibraries ?? (current.kind === "home" ? current.data?.libraries : undefined) ?? [];
                     const visibleSections = filterHomeSections(current, sections);
-                    current.data = { libraries, sections: visibleSections };
+                    // Fork: Home opens on the rows kept from last time. An answer that repeats them leaves the cards on screen as they are.
+                    const shown = quiet && lastRoot?.route === current && current.kind === "home" ? current.data?.sections : undefined;
+                    alreadyShown = shown !== undefined && JSON.stringify(shown) === JSON.stringify(visibleSections);
+                    current.data = { libraries, sections: alreadyShown && shown !== undefined ? shown : visibleSections };
                     homeArtworkAttempt = artworkQuery;
                     shell.update(libraries);
                     presentEnrichment(visibleSections, false);
@@ -2180,7 +2190,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                         homeLoadInFlight = false;
                         homeRealtime?.notifyLoadSettled();
                     }
-                });
+                }, () => alreadyShown);
                 return;
             }
             case "library":
@@ -2811,7 +2821,9 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
 
     const refreshChrome = (focus?: FocusTarget): void => {
         const current = top();
-        if (!torn && !playing && settingsScreen === undefined && !foreground.busy() && !cardActions.active && !requestMenu.active
+        // Fork: rows on Home look the same while they are read again, so the library tabs landing meanwhile do not build them anew.
+        const settled = !foreground.busy() || (current?.kind === "home" && current.data !== undefined && current.failure === undefined && container.querySelector(".skyline-content > .home-section") !== null);
+        if (!torn && !playing && settingsScreen === undefined && settled && !cardActions.active && !requestMenu.active
             && current !== undefined && current === lastRoot?.route && host.name === lastRoot.viewName
             && !(current.kind === "library" && current.discovery?.panel !== undefined) && shuffleFailure?.route !== current) {
             syncOfflineRefresh(current);
