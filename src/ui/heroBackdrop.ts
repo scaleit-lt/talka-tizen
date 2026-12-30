@@ -245,7 +245,7 @@ function drawCoverEffects(context: CanvasRenderingContext2D, width: number, heig
 }
 /**
  * `SiloTheme.Skyline.marqueeWashCrossfadeDuration` (silo-apple 648091a7): a new wash blends in over the old one for 0.7 s, longer than
- * the art's 0.24 s swap, so a change of focus drifts the page colours. `.skyline-wash-enter` (browse.css) runs the same 0.7 s.
+ * the art's 0.24 s swap, so a change of focus drifts the page colours.
  */
 const WASH_CROSSFADE_MILLISECONDS = 700;
 /** `TVBackdropCornerWash.reach`: how far each corner's colour reaches before it is fully faded, as a fraction of the screen's width and height. */

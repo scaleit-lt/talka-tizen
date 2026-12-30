@@ -166,7 +166,7 @@ test("Settings Accounts uses pane rows and Back returns to Settings", async () =
         });
         assert.equal(pane.header, capped(42));
         assert.equal(pane.icon, true);
-        assert.equal(pane.scale, 1.012);
+        assert.equal(pane.scale, 1);
         const near = (actual: number, expected: number, what: string): void => {
             assert.ok(Math.abs(actual - expected) < 0.05, `${what}: ${actual}`);
         };

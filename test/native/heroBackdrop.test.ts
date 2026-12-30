@@ -207,7 +207,7 @@ test("framed cover geometry matches TVRootHeroBackdrop in both layout directions
 });
 
 test("a repeat wash update with the same canvas, tint and cover draws nothing", () => {
-    // Minimal DOM: getContext is called once per wash draw, and null keeps the draw to its fallback.
+    // Minimal DOM: getContext is called twice per wash draw (the wash, then the canvas on screen), and null keeps the draw to its fallback.
     let draws = 0;
     class FakeElement {
         className = "";
@@ -218,6 +218,7 @@ test("a repeat wash update with the same canvas, tint and cover draws nothing", 
         get lastElementChild(): FakeElement | null { return this.children.at(-1) ?? null; }
         setAttribute(): void { /* unused */ }
         appendChild(child: FakeElement): void { child.parent = this; this.children.push(child); }
+        replaceChildren(...children: FakeElement[]): void { this.children.splice(0, this.children.length, ...children); }
         remove(): void { this.parent?.children.splice(this.parent.children.indexOf(this), 1); }
     }
     class FakeCanvas extends FakeElement {
@@ -233,11 +234,11 @@ test("a repeat wash update with the same canvas, tint and cover draws nothing", 
         const tints = { base: flat, accent: flat, shadow: flat, corners: { topLeading: flat, topTrailing: flat, bottomTrailing: flat, bottomLeading: flat } };
         const wash = new HeroWash(clock);
         wash.show(tints, false);
-        assert.equal(draws, 1);
+        assert.equal(draws, 2);
         wash.update(tints);
-        assert.equal(draws, 1, "an identical update is skipped");
+        assert.equal(draws, 2, "an identical update is skipped");
         wash.update({ ...tints });
-        assert.equal(draws, 2, "a new tint is drawn");
+        assert.equal(draws, 4, "a new tint is drawn");
     } finally {
         Reflect.deleteProperty(globalThis, "HTMLCanvasElement");
         Reflect.deleteProperty(globalThis, "document");

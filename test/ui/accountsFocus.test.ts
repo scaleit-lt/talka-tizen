@@ -112,7 +112,7 @@ test("Change Account after Who's watching keeps the warm light, and focused rows
         noWhiteOutline(row, "accounts row");
         assert.equal(row.shadow, "rgba(0, 0, 0, 0.5) 0px 8px 18px 0px");
         assert.equal(row.border, "rgba(0, 0, 0, 0)");
-        assert.equal(row.transform.startsWith("matrix(1.012"), true, row.transform);
+        assert.equal(row.transform, "none");
 
         await tv.page.locator(".accounts-settings button").first().click();
         await tv.page.locator('[data-view="accounts-confirm"]').waitFor();

@@ -423,8 +423,9 @@ test("only src/platform.ts accesses localStorage or sessionStorage", () => {
     assert.deepEqual(hits, [], "credentials and state must go through Platform / SecretStore, not direct Web Storage");
 });
 
-test("only Platform and the Cloudflare diagnostics relay call global fetch directly", () => {
-    const platformOnly = new Set(["src/platform.ts"]);
+test("only Platform, the Home artwork worker and the Cloudflare diagnostics relay call global fetch directly", () => {
+    // The worker has no Platform, and reads only finished picture addresses: it carries no session and calls no API.
+    const platformOnly = new Set(["src/platform.ts", "src/heroArtWorker.ts"]);
     const globalHits: string[] = [];
     for (const file of srcFiles) {
         const rel = relative(ROOT, file).replaceAll("\\", "/");

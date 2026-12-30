@@ -135,138 +135,87 @@ test("the wash keeps its physical corners in a right-to-left page, as Apple's bi
     } finally { await tab.context().close(); }
 });
 
-test("a new wash fades in over the old one, which stays until it is opaque", async () => {
-    const tab = await page();
-    try {
-        const layers = await tab.evaluate(async ([tints]) => {
-            const fixture = Reflect.get(window, "HeroFixture") as typeof import("../../src/ui/heroBackdrop.ts");
-            let release: (() => void) | undefined;
-            const delays: number[] = [];
-            const wash = new fixture.HeroWash({ now: () => 0, schedule: (run, ms) => { delays.push(ms); release = run; return () => { release = undefined; }; } });
-            document.body.appendChild(wash.element);
-            const count = (): number => wash.element.querySelectorAll("canvas").length;
-            wash.show(tints[0], false);
-            const first = count();
-            wash.show(tints[1], true);
-            const fading = count();
-            const entering = wash.element.lastElementChild?.classList.contains("skyline-wash-enter") === true;
-            release?.();
-            const settled = count();
-            wash.show(tints[2], false);
-            return { first, fading, entering, settled, snapped: count(), delays };
-        }, [TINTS] as const);
-        // The blend runs 0.7 s (marqueeWashCrossfadeDuration, not the art's 0.24 s); the old bitmap goes once the new one is at 0.98 opacity, at 630 ms,
-        // because two full-screen bitmaps cost the TV frames for as long as both are up (#674).
-        assert.deepEqual(layers, { first: 1, fading: 2, entering: true, settled: 1, snapped: 1, delays: [630] });
-    } finally { await tab.context().close(); }
-});
+/** What the wash shows at five points, as RGB triples: the middle and near each corner. */
+const VISIBLE = `(wash => { const canvas = wash.element.querySelector("canvas"); return [[.5, .5], [.04, .07], [.96, .93], [.04, .93], [.96, .07]].flatMap(([x, y]) => Array.from(canvas.getContext("2d").getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1).data).slice(0, 3)); })`;
 
-test("a swap mid-fade bakes the blend under way into the bitmap below, so the colours carry on without a jump", async () => {
+test("a new wash blends from the old one on one small canvas, along CSS ease-in-out, and stops drawing at 0.7 s", async () => {
     const tab = await page();
     try {
-        // The fade follows CSS ease-in-out: 0.5 of the way at 350 ms and 0.8708 at 525 ms.
-        for (const [elapsed, alpha] of [[350, 0.5], [525, 0.8708]] as const) {
-            const result = await tab.evaluate(([tints, elapsed]) => {
-                const fixture = Reflect.get(window, "HeroFixture") as typeof import("../../src/ui/heroBackdrop.ts");
-                let time = 0;
-                const wash = new fixture.HeroWash({ now: () => time, schedule: () => () => undefined });
-                document.body.replaceChildren(wash.element);
-                const canvases = (): HTMLCanvasElement[] => Array.from(wash.element.querySelectorAll("canvas"));
-                // The middle and the two corners where the tints differ most, as RGB triples.
-                const centre = (canvas: HTMLCanvasElement | undefined): number[] => [[480, 270], [40, 40], [920, 500]].flatMap(([x, y]) => Array.from(canvas?.getContext("2d")?.getImageData(x ?? 0, y ?? 0, 1, 1).data ?? []).slice(0, 3));
-                wash.show(tints[0], false);
-                const under = centre(canvases()[0]);
-                wash.show(tints[1], true);
-                const entering = centre(canvases()[1]);
-                time = elapsed;
-                wash.show(tints[2], true);
-                return { count: canvases().length, baked: centre(canvases()[0]), under, entering };
-            }, [TINTS, elapsed] as const);
-            assert.equal(result.count, 2, "the blend is baked in, so the new bitmap fades over one bitmap, not two");
-            for (const channel of Array.from({ length: 9 }, (_, index) => index)) {
-                const expected = (1 - alpha) * (result.under[channel] ?? 0) + alpha * (result.entering[channel] ?? 0);
-                assert.ok(Math.abs((result.baked[channel] ?? 0) - expected) <= 2, `after ${elapsed} ms value ${channel}: ${result.baked[channel]} against ${expected.toFixed(1)}`);
+        const result = await tab.evaluate(([tints, visible]) => {
+            const fixture = Reflect.get(window, "HeroFixture") as typeof import("../../src/ui/heroBackdrop.ts");
+            const read = (0, eval)(visible) as (wash: InstanceType<typeof fixture.HeroWash>) => number[];
+            let time = 0, next: (() => void) | undefined;
+            const delays: number[] = [];
+            const wash = new fixture.HeroWash({ now: () => time, schedule: (run, ms) => { delays.push(ms); next = run; return () => { next = undefined; }; } });
+            document.body.replaceChildren(wash.element);
+            wash.show(tints[0], false);
+            const canvas = wash.element.querySelector("canvas");
+            const from = read(wash), idle = delays.length;
+            const other = new fixture.HeroWash({ now: () => 0, schedule: () => () => undefined });
+            other.show(tints[1], false);
+            const to = read(other);
+            wash.show(tints[1], true);
+            const steps: { time: number; shown: number[]; count: number; same: boolean }[] = [];
+            const record = (): void => { steps.push({ time, shown: read(wash), count: wash.element.querySelectorAll("canvas").length, same: wash.element.querySelector("canvas") === canvas }); };
+            record();
+            while (next !== undefined && time < 2000) { const run = next; next = undefined; time += delays.at(-1) ?? 0; run(); record(); }
+            // The browser's own ease-in-out, not the code under test.
+            const probe = document.createElement("div");
+            document.body.appendChild(probe);
+            const animation = probe.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: "ease-in-out", fill: "both" });
+            animation.pause();
+            const alphas = steps.map(step => { animation.currentTime = Math.min(700, step.time); return Number(getComputedStyle(probe).opacity); });
+            return { from, to, idle, steps, alphas, pixels: (canvas?.width ?? 0) * (canvas?.height ?? 0) };
+        }, [TINTS, VISIBLE] as const);
+        assert.equal(result.idle, 0, "a wash that does not fade schedules nothing");
+        assert.ok(result.pixels <= 1920 * 1080 / 60, `${result.pixels} pixels to upload a step`);
+        assert.ok(result.steps.length >= 20, "the blend is redrawn at least 28 times a second");
+        for (const [index, step] of result.steps.entries()) {
+            assert.deepEqual([step.count, step.same], [1, true], "one canvas throughout: two full-screen layers cost the TV frames (#674)");
+            const alpha = result.alphas[index] ?? 0;
+            for (const [channel, value] of step.shown.entries()) {
+                const expected = (1 - alpha) * (result.from[channel] ?? 0) + alpha * (result.to[channel] ?? 0);
+                assert.ok(Math.abs(value - expected) <= 2, `at ${step.time} ms value ${channel}: ${value} against ${expected.toFixed(1)}`);
             }
         }
+        const last = result.steps.at(-1);
+        assert.ok(last !== undefined && last.time >= 700 && last.time < 740, `the last draw is at ${last?.time} ms`);
+        assert.deepEqual(last.shown, result.to, "it ends on the new wash exactly");
     } finally { await tab.context().close(); }
 });
 
-/**
- * Codex P2 on #674: moving across cards every 200 to 300 ms must not make the wash darken or jump on the third swap. The visible wash is the bitmap
- * under, with the fading one over it at the opacity the fade has reached; the opacity here is the browser's own ease-in-out, read from a paused Web
- * Animation, not the code under test. At each swap the visible wash just before and the one just after must be the same.
- */
-test("swaps 250 ms apart never darken or jump the visible wash", async () => {
+/** Codex P2 on #674: moving across cards every 200 to 300 ms must not make the wash darken or jump at a swap. */
+test("swaps 250 ms apart never darken or jump the visible wash, nor add a canvas", async () => {
     const tab = await page();
     try {
-        const steps = await tab.evaluate(([tints]) => {
+        const steps = await tab.evaluate(([tints, visible]) => {
             const fixture = Reflect.get(window, "HeroFixture") as typeof import("../../src/ui/heroBackdrop.ts");
-            let time = 0;
-            const wash = new fixture.HeroWash({ now: () => time, schedule: () => () => undefined });
+            const read = (0, eval)(visible) as (wash: InstanceType<typeof fixture.HeroWash>) => number[];
+            let time = 0, next: { run: () => void; at: number } | undefined;
+            const wash = new fixture.HeroWash({ now: () => time, schedule: (run, ms) => { next = { run, at: time + ms }; return () => { next = undefined; }; } });
             document.body.replaceChildren(wash.element);
-            const canvases = (): HTMLCanvasElement[] => Array.from(wash.element.querySelectorAll("canvas"));
-            const points = [[480, 270], [40, 40], [920, 500], [40, 500], [920, 40]] as const;
-            const read = (canvas: HTMLCanvasElement): number[] => points.flatMap(([x, y]) => Array.from(canvas.getContext("2d")?.getImageData(x, y, 1, 1).data ?? []).slice(0, 3));
-            // The opacity CSS ease-in-out has reached after `ms` of a 700 ms fade.
-            const reference = (ms: number): number => {
-                const probe = document.createElement("div");
-                document.body.appendChild(probe);
-                const animation = probe.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: "ease-in-out", fill: "both" });
-                animation.pause();
-                animation.currentTime = ms;
-                const value = Number(getComputedStyle(probe).opacity);
-                probe.remove();
-                return value;
-            };
-            const visible = (fadeStart: number): number[] => {
-                const [under, over] = canvases();
-                if (under === undefined) return [];
-                const base = read(under);
-                if (over === undefined) return base;
-                const top = read(over), alpha = reference(time - fadeStart);
-                return base.map((value, index) => (1 - alpha) * value + alpha * (top[index] ?? 0));
-            };
-            // Mean luminance over the sample points, so 8-bit rounding of half a level a point does not add up.
-            const luma = (values: number[]): number => values.reduce((total, value, index) => total + value * [0.2126, 0.7152, 0.0722][index % 3]!, 0) / points.length;
-            const result: { swap: number; count: number; worst: number; darker: number }[] = [];
             wash.show(tints[0], false);
-            let fadeStart = -1;
-            for (let swap = 1; swap <= 5; swap++) {
-                const before = visible(fadeStart);
+            const result: { jump: number; moved: number; count: number }[] = [];
+            for (let swap = 1; swap <= 8; swap++) {
+                const end = swap * 250, start = read(wash);
+                while (next !== undefined && next.at <= end) { const due: { run: () => void; at: number } = next; next = undefined; time = due.at; due.run(); }
+                const before = read(wash);
                 wash.show(tints[swap % 3], true);
-                fadeStart = time;
-                // The new bitmap starts at opacity 0, so what shows is the bitmap under it.
-                const after = read(canvases()[0]!);
+                const after = read(wash);
                 result.push({
-                    swap, count: canvases().length,
-                    worst: swap === 1 ? 0 : Math.max(...before.map((value, index) => Math.abs(value - (after[index] ?? 0)))),
-                    darker: swap === 1 ? 0 : luma(before) - luma(after),
+                    jump: Math.max(...before.map((value, index) => Math.abs(value - (after[index] ?? 0)))),
+                    moved: Math.max(...before.map((value, index) => Math.abs(value - (start[index] ?? 0)))),
+                    count: wash.element.querySelectorAll("canvas").length,
                 });
-                time += 250;
+                time = end;
             }
             return result;
-        }, [TINTS] as const);
-        for (const step of steps) {
-            assert.equal(step.count, 2, `swap ${step.swap}: never more than the bitmap under and the one fading in`);
-            assert.ok(step.worst <= 3, `swap ${step.swap}: the visible wash jumped by ${step.worst.toFixed(1)} levels`);
-            assert.ok(step.darker <= 1, `swap ${step.swap}: the visible wash darkened by ${step.darker.toFixed(2)}`);
+        }, [TINTS, VISIBLE] as const);
+        for (const [index, step] of steps.entries()) {
+            assert.equal(step.count, 1);
+            assert.ok(step.jump <= 1, `swap ${index + 1}: the visible wash jumped by ${step.jump} levels`);
+            if (index > 0) assert.ok(step.moved > 3, `swap ${index + 1}: the fade was under way, so the check can tell`);
         }
-    } finally { await tab.context().close(); }
-});
-
-test("a steady roll never keeps more than two bitmaps: the one fading in and the one under it", async () => {
-    const tab = await page();
-    try {
-        const peak = await tab.evaluate(([tints]) => {
-            const fixture = Reflect.get(window, "HeroFixture") as typeof import("../../src/ui/heroBackdrop.ts");
-            // The timer never fires: each swap comes sooner than the crossfade ends.
-            const wash = new fixture.HeroWash({ now: () => 0, schedule: () => () => undefined });
-            document.body.appendChild(wash.element);
-            let most = 0;
-            for (let swap = 0; swap < 12; swap++) { wash.show(tints[swap % 3], swap > 0); most = Math.max(most, wash.element.querySelectorAll("canvas").length); }
-            return most;
-        }, [TINTS] as const);
-        assert.ok(peak <= 2, `${peak} bitmaps`);
     } finally { await tab.context().close(); }
 });
 
@@ -284,19 +233,20 @@ test("hero wash skips the top-trailing corner for wide backdrops and draws corne
                 srcContext.fillRect(0, 0, source.width, source.height);
             }
             const samplePoint = (canvas: HTMLCanvasElement, x: number, y: number): number[] =>
-                Array.from(canvas.getContext("2d")?.getImageData(Math.round(x / 2), Math.round(y / 2), 1, 1).data ?? []).slice(0, 3);
+                Array.from(canvas.getContext("2d")?.getImageData(Math.floor(x * canvas.width / 1920), Math.floor(y * canvas.height / 1080), 1, 1).data ?? []).slice(0, 3);
 
-            const wash = new fixture.HeroWash({ now: () => 0, schedule: () => () => undefined });
-            wash.show(tints[0], false, { includesTopTrailing: false });
-            const wide = wash.element.lastElementChild as HTMLCanvasElement;
+            const shown = (options: Parameters<InstanceType<typeof fixture.HeroWash>["show"]>[2]): HTMLCanvasElement => {
+                const wash = new fixture.HeroWash({ now: () => 0, schedule: () => () => undefined });
+                wash.show(tints[0], false, options);
+                return wash.element.lastElementChild as HTMLCanvasElement;
+            };
+            const wide = shown({ includesTopTrailing: false });
             const wideTopRight = samplePoint(wide, 1916, 4);
 
-            wash.show(tints[0], false, { includesTopTrailing: true });
-            const fourCorners = wash.element.lastElementChild as HTMLCanvasElement;
+            const fourCorners = shown({ includesTopTrailing: true });
             const coverTopRight = samplePoint(fourCorners, 1916, 4);
 
-            wash.show(tints[0], false, { includesTopTrailing: true, cover: { aspect: "poster", rtl: false, source } });
-            const withCover = wash.element.lastElementChild as HTMLCanvasElement;
+            const withCover = shown({ includesTopTrailing: true, cover: { aspect: "poster", rtl: false, source } });
             const coverRect = fixture.coverFrame("poster", false);
             const aroundGlow = samplePoint(withCover, coverRect.left - 32, coverRect.top + coverRect.height / 2);
             const baselineAround = samplePoint(fourCorners, coverRect.left - 32, coverRect.top + coverRect.height / 2);

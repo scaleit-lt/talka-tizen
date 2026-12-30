@@ -422,8 +422,8 @@ test("Settings pins its rail, resets pane scroll and keeps modal background geom
             for (const animation of first.getAnimations()) animation.finish();
             return { width: Number(first.getBoundingClientRect().width.toFixed(3)), height: Number(first.getBoundingClientRect().height.toFixed(3)), pitch: Number((second.getBoundingClientRect().top - first.getBoundingClientRect().top).toFixed(3)), icons: document.querySelectorAll('.settings-category-icon').length };
         });
-        // The focused 472×78 row grows around its centre by Apple's 1.012.
-        assert.deepEqual(rail, { width: 477.664, height: 78.936, pitch: 83.468, icons: 6 });
+        // Fork: the focused 472×78 row keeps its size.
+        assert.deepEqual(rail, { width: 472, height: 78, pitch: 83, icons: 6 });
         const railDetails = await tv.page.evaluate(() => ({
             signOutIcon: document.querySelector('[data-focus="settings-signout"] svg') !== null,
             iconSize: getComputedStyle(document.querySelector('.settings-category-icon svg')!).width,
@@ -534,7 +534,7 @@ test("Settings pane rows snap on press and cancellation, then open on Select rel
         await tv.page.keyboard.press("Shift");
         assert.equal(await row.getAttribute("data-pressed"), null);
         assert.deepEqual(await row.evaluate(node => ({ transform: getComputedStyle(node).transform, animations: node.getAnimations().length })),
-            { transform: "matrix(1.012, 0, 0, 1.012, 0, 0)", animations: 0 }, "ending a press snaps back without animating");
+            { transform: "none", animations: 0 }, "ending a press snaps back without animating");
         await tv.page.keyboard.up("Enter");
         assert.equal(await tv.page.getByRole("radio").count(), 0, "the cancelled release does not run");
         await holdSettingsRow(tv, row);
@@ -2207,8 +2207,8 @@ test("Settings uses the measured Apple pane margins and borderless sign out", as
             const signoutBox = signout.getBoundingClientRect();
             return { rail: Number(rail.getBoundingClientRect().x.toFixed(3)), row: row.getBoundingClientRect().x, width: row.getBoundingClientRect().width, header: header.getBoundingClientRect().y, signoutX: signoutBox.x, signoutWidth: signoutBox.width, signoutHeight: signoutBox.height, border: getComputedStyle(signout).borderWidth };
         }, null, () => true, "live Settings geometry");
-        // Focus moves the rail's drawn left edge to 168 - 472 × (1.012 - 1) / 2.
-        assert.deepEqual(geometry, { rail: 165.168, row: 712, width: 1016, header: 114, signoutX: 168, signoutWidth: 472, signoutHeight: 58, border: "0px" });
+        // Fork: focus does not move the rail's drawn edge.
+        assert.deepEqual(geometry, { rail: 168, row: 712, width: 1016, header: 114, signoutX: 168, signoutWidth: 472, signoutHeight: 58, border: "0px" });
     } finally { await tv.page.context().close(); }
 });
 
