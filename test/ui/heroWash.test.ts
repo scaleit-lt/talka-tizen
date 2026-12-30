@@ -179,7 +179,7 @@ test("a new wash blends from the old one on one small canvas, along CSS ease-in-
             }
         }
         const last = result.steps.at(-1);
-        assert.ok(last !== undefined && last.time >= 700 && last.time < 740, `the last draw is at ${last?.time} ms`);
+        assert.ok(last !== undefined && last.time === 700, `the last draw is at ${last?.time} ms`);
         assert.deepEqual(last.shown, result.to, "it ends on the new wash exactly");
     } finally { await tab.context().close(); }
 });

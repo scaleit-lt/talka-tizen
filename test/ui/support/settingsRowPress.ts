@@ -13,7 +13,7 @@ export async function focusSettingsRow(row: Locator): Promise<void> {
         const focused = node.getBoundingClientRect();
         return { moving, transform: getComputedStyle(node).transform, grown: [focused.width - rest.width, focused.height - rest.height] };
     });
-    assert.deepEqual(style, { moving: 0, transform: "none", grown: [0, 0] });
+    assert.deepEqual(style, { moving: 0, transform: "matrix(1, 0, 0, 1, 0, 0)", grown: [0, 0] });
 }
 
 export async function holdSettingsRow(tv: Tv, row: Locator): Promise<void> {

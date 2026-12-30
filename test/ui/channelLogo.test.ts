@@ -60,6 +60,8 @@ const countUnread = (page: Page) => page.addInitScript(() => {
     Object.assign(window, { replies: state });
     const fetch = window.fetch;
     window.fetch = async (...args) => {
+        // Pictures are read too, and never as text.
+        if (args[1]?.referrerPolicy === "no-referrer") return fetch.apply(window, args);
         state.unread++;
         let response: Response;
         try { response = await fetch.apply(window, args); }

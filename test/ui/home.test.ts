@@ -313,6 +313,8 @@ journey("a backdrop that loads late does not recolour the wash of the one shown 
     await tv.page.keyboard.press("ArrowRight");
     await tv.jump(700);
     await tv.eventually(async () => await tv.page.locator(".skyline-marquee-art:not(.skyline-outgoing) .skyline-art-frame").getAttribute("data-art") === "loaded", "the second backdrop is shown");
+    // The wash is one canvas, so its blend from the first backdrop's colours has to end before it can be compared.
+    await tv.jump(700);
     const shown = await bitmap();
     heldFirstBackdrop?.release();
     await tv.jump(700);

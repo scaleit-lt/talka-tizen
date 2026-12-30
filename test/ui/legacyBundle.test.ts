@@ -109,7 +109,9 @@ async function signIn(tv: Tv): Promise<void> {
     await homeDetailsRead(tv);
 }
 
-const bundleReads = (tv: Tv): string[] => tv.packageReads.filter(path => path === "boot.js" || path.startsWith("js/")).sort();
+/** Fork: the modern bundle also starts js/hero-art.js once Home has a backdrop; the lowered one never may, so it stays in that list. */
+const bundleReads = (tv: Tv): string[] => tv.packageReads.filter(path => path === "boot.js" || path.startsWith("js/"))
+    .filter(path => path !== "js/hero-art.js" || !tv.packageReads.includes("js/main.js")).sort();
 
 async function openDetails(tv: Tv): Promise<void> {
     await tv.page.locator('.browse-card:not(.skyline-continue)[data-focus="movie:m0001"]').first().click();

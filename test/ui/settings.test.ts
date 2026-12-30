@@ -534,7 +534,7 @@ test("Settings pane rows snap on press and cancellation, then open on Select rel
         await tv.page.keyboard.press("Shift");
         assert.equal(await row.getAttribute("data-pressed"), null);
         assert.deepEqual(await row.evaluate(node => ({ transform: getComputedStyle(node).transform, animations: node.getAnimations().length })),
-            { transform: "none", animations: 0 }, "ending a press snaps back without animating");
+            { transform: "matrix(1, 0, 0, 1, 0, 0)", animations: 0 }, "ending a press snaps back without animating");
         await tv.page.keyboard.up("Enter");
         assert.equal(await tv.page.getByRole("radio").count(), 0, "the cancelled release does not run");
         await holdSettingsRow(tv, row);
@@ -2223,7 +2223,7 @@ test("Settings rail rows are unframed at rest and on focus", async () => {
             const style = getComputedStyle(row);
             return { border: style.borderTopWidth, background: style.backgroundColor, color: style.color, width: Number(row.getBoundingClientRect().width.toFixed(3)), height: Number(row.getBoundingClientRect().height.toFixed(3)) };
         }, null, () => true, "focused rail row");
-        assert.deepEqual(focused, { border: "0px", background: "rgb(244, 244, 247)", color: "rgb(6, 6, 8)", width: 477.664, height: 78.936 });
+        assert.deepEqual(focused, { border: "0px", background: "rgb(244, 244, 247)", color: "rgb(6, 6, 8)", width: 472, height: 78 });
         const resting = await tv.page.locator('[data-focus="supportAbout"]').evaluate(node => {
             const style = getComputedStyle(node);
             return { border: style.borderTopWidth, background: style.backgroundColor };

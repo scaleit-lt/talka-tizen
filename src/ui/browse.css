@@ -33,6 +33,8 @@
 
 /* Fork: a focused row changes colour only. Apple grows it by 1.2%, which upstream drew by animating a registered custom property
    inside `scale()`. On a QE65QN95C (Tizen 8.0) that left the focused row stretched to several times its height, over its neighbours. */
+/* scale(1), never animated, because rows place their posters against the box a transform makes. */
+:is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option) { transform: scale(1); }
 :is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option)[data-pressed] {
     transform: scale(.98);
     transition: none;

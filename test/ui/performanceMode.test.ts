@@ -207,17 +207,18 @@ function png(width: number, height: number, [r, g, b]: readonly [number, number,
 }
 
 const BIG_ART = png(1920, 1080, [200, 40, 40]);
+const POSTER_ART = png(600, 900, [40, 200, 40]);
 const SMALL_ART = png(100, 150, [40, 40, 200]);
 
-test("Performance Mode swaps oversized raster card art for a WebP copy and keeps art already near its drawn size", async () => {
+test("backdrop-sized card art is swapped for a WebP copy in both modes, a smaller oversized poster only in Performance Mode, and art near its drawn size never", async () => {
     for (const on of [false, true]) {
         const tv = await openTv(browser, { app: "browse" });
         const reads: string[] = [];
         try {
-            // Recently Added posters: m0008 is a 1920 x 1080 PNG on a poster card, m0009 is smaller than its card.
+            // Recently Added posters: m0008 is a 1920 x 1080 PNG on a poster card, m0007 a 600 x 900 poster, m0009 is smaller than its card.
             await tv.page.route("**/art/**", async (route: Route) => {
                 const path = decodeURIComponent(new URL(route.request().url()).pathname);
-                const body = path === "/art/movie:m0008.svg" ? BIG_ART : path === "/art/movie:m0009.svg" ? SMALL_ART : undefined;
+                const body = path === "/art/movie:m0008.svg" ? BIG_ART : path === "/art/movie:m0007.svg" ? POSTER_ART : path === "/art/movie:m0009.svg" ? SMALL_ART : undefined;
                 if (body === undefined) { await route.fallback(); return; }
                 if (route.request().resourceType() === "fetch") reads.push(path);
                 await route.fulfill({ status: 200, contentType: "image/png", body });
@@ -226,24 +227,20 @@ test("Performance Mode swaps oversized raster card art for a WebP copy and keeps
             await start(tv, new FakeHome(), on);
             const art = (id: string) => tv.page.locator(`[data-focus="${id}"] .browse-art-image`).first();
             const settled = async (id: string): Promise<boolean> => await art(id).evaluate(node => node.classList.contains("is-loaded"));
-            for (const id of ["movie:m0008", "movie:m0009"]) {
+            for (const id of ["movie:m0007", "movie:m0008", "movie:m0009"]) {
                 await art(id).waitFor({ state: "attached" });
                 await tv.eventually(() => settled(id), `${id} art fades in`);
             }
             // A slow read fades the original in after 400 ms and swaps in the copy when it lands.
-            if (on) await tv.eventually(async () => (await art("movie:m0008").getAttribute("src"))?.startsWith("data:") === true, "the downscaled copy");
+            await tv.eventually(async () => (await art("movie:m0008").getAttribute("src"))?.startsWith("data:") === true, "the downscaled copy");
             const big = await art("movie:m0008").evaluate(node => ({ src: (node as HTMLImageElement).src, width: (node as HTMLImageElement).naturalWidth, box: (node.parentElement as HTMLElement).clientWidth }));
             const small = await art("movie:m0009").evaluate(node => ({ src: (node as HTMLImageElement).src, width: (node as HTMLImageElement).naturalWidth }));
-            if (on) {
-                assert.match(big.src, /^data:image\/webp;base64,/, "oversized art is drawn from its downscaled copy");
-                assert.ok(big.width < 1920 && big.width >= big.box, `the copy (${big.width} px) still covers its ${big.box} px card`);
-                // A card redrawn while the first read is in flight shares it, so the oversized art is read again once.
-                assert.deepEqual(reads, ["/art/movie:m0008.svg"], "only the oversized art is read again, once");
-            } else {
-                assert.match(big.src, /\/art\/movie%3Am0008\.svg$/, "default draws the original art");
-                assert.equal(big.width, 1920);
-                assert.deepEqual(reads, [], "default reads no artwork again");
-            }
+            assert.match(big.src, /^data:image\/webp;base64,/, "oversized art is drawn from its downscaled copy");
+            assert.ok(big.width < 1920 && big.width >= big.box, `the copy (${big.width} px) still covers its ${big.box} px card`);
+            if (on) await tv.eventually(async () => (await art("movie:m0007").getAttribute("src"))?.startsWith("data:") === true, "the poster's downscaled copy");
+            else assert.match(await art("movie:m0007").getAttribute("src") ?? "", /\/art\/movie%3Am0007\.svg$/, "default draws a poster as served");
+            // A card redrawn while the first read is in flight shares it, so the oversized art is read again once.
+            assert.deepEqual(reads.filter(path => /m000[789]/.test(path)).sort(), on ? ["/art/movie:m0007.svg", "/art/movie:m0008.svg"] : ["/art/movie:m0008.svg"], "only the oversized art is read again, once");
             assert.match(small.src, /\/art\/movie%3Am0009\.svg$/, "art near its drawn size keeps its original URL");
             assert.equal(small.width, 100);
             assert.deepEqual(tv.console, []);

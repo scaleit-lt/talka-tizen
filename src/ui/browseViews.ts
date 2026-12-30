@@ -306,13 +306,14 @@ const DOWNSCALE_HEADROOM = 1.1;
  * of raster decode each, repeated whenever the decode cache evicted it, which stalled every rail and grid.
  */
 function drawnSize(image: HTMLImageElement, box: HTMLElement): { width: number; height: number } | undefined {
+    // Fork: outside Performance Mode only a backdrop-sized picture on Home is worth a second read; a poster already decodes quickly.
+    // Asked first, because reading the box's size makes the page work out its layout for every picture that loads.
+    if (!performanceMode() && (image.naturalWidth * image.naturalHeight < DOWNSCALE_ALWAYS_FROM || box.closest(".skyline-home") === null)) return undefined;
     const naturalWidth = image.naturalWidth, naturalHeight = image.naturalHeight;
     const width = box.clientWidth, height = box.clientHeight;
     if (naturalWidth <= 0 || naturalHeight <= 0 || width <= 0 || height <= 0) return undefined;
     const scale = Math.max(width / naturalWidth, height / naturalHeight) * DOWNSCALE_HEADROOM * Math.max(1, window.devicePixelRatio);
     if (scale >= DOWNSCALE_BELOW) return undefined;
-    // Fork: outside Performance Mode only a backdrop-sized picture is worth a second read; a poster already decodes quickly.
-    if (!performanceMode() && naturalWidth * naturalHeight < DOWNSCALE_ALWAYS_FROM) return undefined;
     return { width: Math.ceil(naturalWidth * scale), height: Math.ceil(naturalHeight * scale) };
 }
 

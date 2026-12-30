@@ -373,9 +373,10 @@ export class HeroWash {
     private step(): void {
         this.cancel();
         this.cancel = () => undefined;
-        if (this.clock.now() - this.fadeStart >= WASH_CROSSFADE_MILLISECONDS) this.from = undefined;
+        const left = WASH_CROSSFADE_MILLISECONDS - (this.clock.now() - this.fadeStart);
+        if (left <= 0) this.from = undefined;
         this.paint();
-        if (this.from !== undefined) this.cancel = this.clock.schedule(() => this.step(), WASH_STEP_MILLISECONDS);
+        if (this.from !== undefined) this.cancel = this.clock.schedule(() => this.step(), Math.min(WASH_STEP_MILLISECONDS, left));
     }
 
     private paint(): void {
