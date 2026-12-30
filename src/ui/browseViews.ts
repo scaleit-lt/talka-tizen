@@ -20,6 +20,7 @@ import { el } from "./screen.ts";
 import type { MediaChoice } from "./watchPartyChoice.ts";
 import { artworkBitmap, canReadArtwork } from "./artworkFetch.ts";
 import { inTurn, showWhenStill } from "./artworkQueue.ts";
+import { restOnReturn } from "./farRows.ts";
 import { performanceMode } from "./performanceMode.ts";
 
 /** Home artwork widths in browse.css (Apple SiloTheme poster and EpisodeThumbCard widths); badges scale from them. */
@@ -723,6 +724,7 @@ export function homeView(libraries: readonly UserLibrary[], sections: readonly H
         const block = addRow(section, rowTitle, cards, continuing);
         kept.set(section.id, { key, section, titles, block, cards, overlays });
     }
+    restOnReturn(content.filter(block => kept.get(block.dataset.section ?? "") === before?.get(block.dataset.section ?? "")));
     if (zones.length === 0 && handlers.dismisses === true) {
         // Apple HomeView: EmptyStateView under a page focus owner whose Up goes to the top bar.
         const empty = emptyStateOwner(translate("home.empty"), translate("home.emptyBody"), "home-empty", PLAY_RECTANGLES_ICON);

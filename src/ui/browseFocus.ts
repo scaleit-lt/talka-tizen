@@ -8,6 +8,7 @@
 // brings lost focus back.
 // The sign-in ScreenHost moves through one list; grids and stacked rows need two dimensions.
 
+import { noteRows, restsNow } from "./farRows.ts";
 import { readsInlineRightToLeft, startOffset, startsAtOrPast } from "./inlineAxis.ts";
 import { remoteKey } from "./keys.ts";
 import { heldSelect, isFreshSelect, listenSelectRelease, moveSelect } from "./selectRelease.ts";
@@ -385,7 +386,8 @@ export class FocusHost {
         // Settings recreates a category at the top; only the mounted pane survives a modal.
         const panels = this.container.classList.contains("settings") ? new Map<string, number>() : new Map(this.visits.get(key)?.panels);
         this.container.querySelectorAll<HTMLElement>(SCROLL_PANELS).forEach(panel => panels.set(panel.dataset.scrollKey ?? "", panel.scrollTop));
-        this.visits.set(key, { memory: new Map(this.memory), lastZone: this.lastZone, contentZone: this.contentZone, top: this.viewport().scrollTop, rows: new Map(Array.from(this.container.querySelectorAll<HTMLElement>(".browse-row")).map((row, index) => [this.rowKey(row, index), row.scrollLeft])), panels });
+        this.visits.set(key, { memory: new Map(this.memory), lastZone: this.lastZone, contentZone: this.contentZone, top: this.viewport().scrollTop, rows: new Map(Array.from(this.container.querySelectorAll<HTMLElement>(".browse-row")).map((row, index) => [this.rowKey(row, index), restsNow(row) ? 0 : row.scrollLeft])), panels });
+        if (this.view?.name === "home") noteRows(this.container, this.viewport());
     }
 
     private applyVisit(visit: VisitSnapshot | undefined): void {
@@ -393,6 +395,7 @@ export class FocusHost {
         const targetTop = visit?.top ?? 0;
         if (viewport.scrollTop !== targetTop) { this.scroll.dropGlide(viewport); viewport.scrollTop = targetTop; }
         this.container.querySelectorAll<HTMLElement>(".browse-row").forEach((row, index) => {
+            if (restsNow(row)) return;
             SkylineScroll.prepareEpisodeRow(row);
             const entry = row.dataset.scrollEntry === undefined ? undefined : Array.from(row.children).find((node): node is HTMLElement => node instanceof HTMLElement && node.dataset.focus === row.dataset.scrollEntry);
             const targetLeft = entry !== undefined
