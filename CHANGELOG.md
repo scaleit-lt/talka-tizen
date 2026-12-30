@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.17.3] - 2026-12-30
+
+### Fixes
+
+- **Playback**: Return to Details when a local trailer ends ([#1355](https://github.com/threadalus/Auger-Tizen/pull/1355), [`8f74ad1f`](https://github.com/threadalus/Auger-Tizen/commit/8f74ad1f))
+
 ## [1.17.2] - 2026-12-30
 
 ### Fixes
