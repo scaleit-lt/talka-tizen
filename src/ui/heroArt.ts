@@ -4,6 +4,8 @@ import { drawHeroArt, type HeroArt, type HeroArtSize } from "./heroArtDraw.ts";
 
 /** Set by scripts/build.mjs in the lowered bundle only. */
 declare const LEGACY_REGEX: true;
+/** The worker as text, set by scripts/build.mjs in the modern bundle only. */
+declare const HERO_ART_SOURCE: string;
 
 export interface HeroArtOrder extends HeroArtSize { readonly id: number; readonly url: string }
 export interface HeroArtAnswer { readonly id: number; readonly bitmap: ImageBitmap | undefined; readonly tints: HeroArt["tints"] }
@@ -13,8 +15,12 @@ const FAILURES_ALLOWED = 3;
 const READ_TIMEOUT_MS = 10000;
 const SCRIPT = "js/hero-art.js";
 
-/** Undefined until first asked for; "page" on an engine that will not start a worker from a packaged app: the same drawing then runs here. */
+/**
+ * Undefined until first asked for. A packaged app's page is `file://`, where Chromium by default refuses a worker from a file, so the bundled
+ * text is tried next, and "page" is an engine that starts neither: the same drawing then runs here.
+ */
 let worker: Worker | "page" | undefined;
+let sources: (() => string)[] | undefined;
 let refused = false;
 let failures = 0;
 let orders = 0;
@@ -39,13 +45,26 @@ function send(order: HeroArtOrder): () => void {
     return () => to.postMessage({ cancel: order.id });
 }
 
-/** The worker's script did not load or it threw outside an order: what it still owed is drawn here. */
-function workerFailed(): void {
-    if (worker === "page") return;
-    worker?.terminate();
+function start(): void {
+    sources ??= [() => SCRIPT, ...(typeof HERO_ART_SOURCE === "string" ? [() => URL.createObjectURL(new Blob([HERO_ART_SOURCE], { type: "text/javascript" }))] : [])];
+    for (let source = sources.shift(); source !== undefined; source = sources.shift()) {
+        try {
+            const started = new Worker(source());
+            started.addEventListener("message", (event: MessageEvent<HeroArtAnswer>) => waiting.get(event.data.id)?.settle(event.data));
+            started.addEventListener("error", () => { if (worker === started) workerFailed(started); });
+            worker = started;
+            return;
+        } catch { /* The next source, or the page. */ }
+    }
     worker = "page";
+}
+
+/** The worker's script did not load or it threw outside an order: the next source takes over what it still owed. */
+function workerFailed(failed: Worker): void {
+    failed.terminate();
+    start();
     for (const { order } of [...waiting.values()]) {
-        const cancel = drawHere(order);
+        const cancel = send(order);
         if (current?.id === order.id) current = { id: order.id, cancel };
     }
 }
@@ -55,12 +74,7 @@ export function heroArtAvailable(): boolean {
     if (refused || artworkReader() === undefined || (typeof LEGACY_REGEX !== "undefined" && LEGACY_REGEX)) return false;
     if (worker !== undefined) return true;
     if (typeof OffscreenCanvas !== "function" || typeof createImageBitmap !== "function") { refused = true; return false; }
-    try {
-        const started = new Worker(SCRIPT);
-        started.addEventListener("message", (event: MessageEvent<HeroArtAnswer>) => waiting.get(event.data.id)?.settle(event.data));
-        started.addEventListener("error", workerFailed);
-        worker = started;
-    } catch { worker = "page"; }
+    start();
     return true;
 }
 

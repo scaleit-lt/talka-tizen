@@ -59,7 +59,7 @@ if (version !== configVersion) {
     writeFileSync(join(stageDir, "config.xml"), config.replace(WIDGET_VERSION, `$1${version}$3`));
 }
 
-const bundle = (entry, outfile, target) => build({
+const bundle = (entry, outfile, target, define = {}) => build({
     absWorkingDir: root,
     entryPoints: [join(root, "src", entry)],
     outfile: join(stageDir, "js", outfile),
@@ -68,15 +68,17 @@ const bundle = (entry, outfile, target) => build({
     target,
     // app/fonts is copied beside js/; the stylesheet's relative URL must stay as written.
     external: ["../fonts/*"],
-    define: { APP_VERSION: JSON.stringify(version), LEGACY_REGEX: target === LEGACY_TARGET.engine ? "true" : "undefined" },
+    define: { APP_VERSION: JSON.stringify(version), LEGACY_REGEX: target === LEGACY_TARGET.engine ? "true" : "undefined", ...define },
     metafile: true,
     logLevel: "info"
 });
-const results = await Promise.all([
-    bundle("main.ts", "main.js", "chrome108"),
+const heroArt = await bundle("heroArtWorker.ts", "hero-art.js", "chrome108");
+// Fork: main.js also carries the worker as text, for an engine that refuses to start one from a packaged file.
+const heroArtSource = readFileSync(join(stageDir, "js", "hero-art.js"), "utf8");
+const results = [heroArt, ...await Promise.all([
+    bundle("main.ts", "main.js", "chrome108", { HERO_ART_SOURCE: JSON.stringify(heroArtSource) }),
     bundle("mainLegacy.ts", "main-legacy.js", LEGACY_TARGET.engine),
-    bundle("heroArtWorker.ts", "hero-art.js", "chrome108"),
-]);
+])];
 lowerRegex(join(stageDir, "js", "main-legacy.js"));
 lowerCss(join(stageDir, "js", "main-legacy.css"), join(stageDir, "js", "legacy-dom.js"));
 lowerFont(join(stageDir, "fonts", "InterVariable.woff2"), join(stageDir, "fonts", "InterVariable-legacy.woff2"));
