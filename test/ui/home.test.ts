@@ -2878,7 +2878,9 @@ journey("Back from a title puts the same Home rows back, with focus where it was
     await tv.remote(10009);
     await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
     assert.equal(await tv.page.evaluate(() => document.activeElement?.getAttribute("data-focus")), "movie:m0007");
-    assert.equal(await rows.evaluate(kept => { const now = [...document.querySelectorAll('[data-view="home"] [data-section]')]; return now.length === kept.length && now.every((row, index) => row === kept[index]); }), true, "no row is built again");
+    const reused = await rows.evaluate(kept => [...document.querySelectorAll('[data-view="home"] [data-section]')].map((row, index) => [row.getAttribute("data-section"), row === kept[index]]));
+    // One poster in "recent/12" cannot be loaded: that row is built again, so the picture gets another try.
+    assert.deepEqual(reused, [["hero/opaque", true], ["recent/12", false], ["because/opaque", true], ["resume/opaque", true], ["future/opaque", true], ["for/you", true]], "only the row with a failed picture is built again");
     assert.deepEqual(await look(), before, "every row stands where it stood");
     await tv.eventually(async () => await tv.page.locator(".feed-rows-far").count() === 0, "rows that rested are drawn again");
     assert.deepEqual(await look(), before);

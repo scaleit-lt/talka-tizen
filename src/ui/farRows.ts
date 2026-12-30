@@ -3,6 +3,7 @@
 // library scrolled through 600 titles costs what one of 60 does.
 
 import { rowsStill } from "./artworkQueue.ts";
+import { scrolledAside } from "./inlineAxis.ts";
 
 /** Rows in one group: few, so waking one is little work. */
 const ROWS = 2;
@@ -83,7 +84,7 @@ export function noteRows(page: HTMLElement, viewport: HTMLElement): void {
         if (rows.classList.contains(FAR)) continue;
         const box = rows.getBoundingClientRect();
         // Leaving the page loses a row's own scroll, which is put back on drawn rows only.
-        const moved = (rows.querySelector(".browse-row")?.scrollLeft ?? 0) !== 0;
+        const moved = scrolledAside(rows.querySelector(".browse-row"));
         places.set(rows, { height: moved ? 0 : box.height, away: Math.max(box.top - view.bottom, view.top - box.bottom) / Math.max(1, view.height) });
     }
 }
