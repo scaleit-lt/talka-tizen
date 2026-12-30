@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.18.0] - 2026-12-30
+
+### Features
+
+- **Sign-In**: Explain when the address is Silo's Jellyfin address ([#1357](https://github.com/threadalus/Auger-Tizen/pull/1357), [`f4cbab7c`](https://github.com/threadalus/Auger-Tizen/commit/f4cbab7c))
+
 ## [1.17.3] - 2026-12-30
 
 ### Fixes
