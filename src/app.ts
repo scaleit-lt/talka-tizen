@@ -33,6 +33,8 @@ export interface AppOptions {
     readonly exit: () => void;
     /** Browse's `allowAudiobooks`. The Samsung TV app leaves it unset; only tests of the hidden audiobook code set it. */
     readonly allowAudiobooks?: boolean;
+    /** Talka: false sends no problem reports. They are filed as public issues with Auger, whose app this is not. */
+    readonly problemReports?: boolean;
 }
 
 export interface SiloApp { destroy(): void; }
@@ -102,7 +104,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     const autoReportController = new AbortController();
     let autoReportInFlight = false;
     const triggerAutoReport = (incident?: DiagnosticsIncidentRecord): void => {
-        if (destroyed || autoReportInFlight) return;
+        if (destroyed || autoReportInFlight || options.problemReports === false) return;
         const report = incident ?? { snapshot: diagnostics.snapshot() };
         const fp = incident === undefined ? diagnosticsFingerprint(report.snapshot, undefined, "app") : diagnostics.claimAutoReport(incident);
         if (fp === undefined || (incident === undefined && !diagnostics.canAutoReport(fp))) return;
@@ -376,7 +378,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
             server,
             diagnostics,
             ...(options.allowAudiobooks === true ? { allowAudiobooks: true } : {}),
-            sendDiagnostics: (collector, signal, category) => sendDiagnosticsReportFor(collector.reportFor(category), activeCore.fetch, { signal }),
+            sendDiagnostics: options.problemReports === false ? null : (collector, signal, category) => sendDiagnosticsReportFor(collector.reportFor(category), activeCore.fetch, { signal }),
             profileName: active.profile.name,
             ...(avatar === undefined ? {} : { profileAvatarUrl: avatar }),
             ...(text === undefined ? {} : { profileAvatarText: text }),

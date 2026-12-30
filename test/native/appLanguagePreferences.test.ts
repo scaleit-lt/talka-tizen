@@ -121,7 +121,7 @@ test("a language another client stored that this build lacks shows as itself, wi
         await h.store.refresh();
         assert.equal(h.store.selectedLabel, "Íslenska");
         assert.deepEqual(h.store.options.map(option => option.tag), [null, ...APPLE_LANGUAGES.map(([tag]) => tag), "is"], "re-saving never clears it");
-        assert.equal(h.store.footer, "Auger isn’t available in Íslenska yet, so it uses the device language.");
+        assert.equal(h.store.footer, "Talka isn’t available in Íslenska yet, so it uses the device language.");
     } finally { h.store.stop(); }
 });
 

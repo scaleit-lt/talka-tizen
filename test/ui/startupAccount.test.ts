@@ -107,9 +107,9 @@ test("Back from the startup question reaches the servers, then the exit question
         const server = await tv.focused();
         for (let round = 0; round < 2; round++) {
             await tv.remote(BACK);
-            await tv.page.getByRole("dialog", { name: "Exit Auger?" }).waitFor();
+            await tv.page.getByRole("dialog", { name: "Exit Talka?" }).waitFor();
             await tv.remote(BACK);
-            assert.equal(await tv.page.getByRole("dialog", { name: "Exit Auger?" }).count(), 0);
+            assert.equal(await tv.page.getByRole("dialog", { name: "Exit Talka?" }).count(), 0);
             await landsOn(tv, PROMPT, "after cancelling exit");
             assert.equal(await tv.focused(), server, "focus returns to the server");
         }
@@ -120,7 +120,7 @@ test("Back from the startup question reaches the servers, then the exit question
         await tv.page.locator(PROMPT).waitFor();
         await tv.remote(BACK);
         await tv.remote(BACK);
-        await tv.page.getByRole("dialog", { name: "Exit Auger?" }).waitFor();
+        await tv.page.getByRole("dialog", { name: "Exit Talka?" }).waitFor();
         await landsOn(tv, PROMPT, "behind the exit question");
     });
 });
@@ -168,7 +168,7 @@ test("Change Account opened by hand after the startup question returns to the pi
         await tv.remote(BACK);
         await tv.page.locator(PROMPT).waitFor({ state: "detached" });
         await landsOn(tv, PICKER, "Back");
-        assert.equal(await tv.page.getByRole("dialog", { name: "Exit Auger?" }).count(), 0);
+        assert.equal(await tv.page.getByRole("dialog", { name: "Exit Talka?" }).count(), 0);
     });
 });
 

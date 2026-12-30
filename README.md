@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> This is **Talka** for Samsung TV, a modified version of [Auger](https://github.com/threadalus/Auger-Tizen). It is not made, supported or
+> endorsed by the Auger project. [FORK.md](FORK.md) says what is different and how to install it. The rest of this page is Auger's own
+> README and describes Auger: its install links and support channels are not for this version.
+
 # Auger
 
 Watch movies, series, and live channels from your self-hosted

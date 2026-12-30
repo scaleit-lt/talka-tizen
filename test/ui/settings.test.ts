@@ -1435,7 +1435,7 @@ test("measured Settings pickers centre the selected choice and privacy handoff",
         await tv.page.locator('[data-focus="remember-profile"]').click();
         assert.equal(await tv.page.getByRole("dialog").count(), 1);
         assert.equal(await tv.page.getByRole("radio", { checked: true }).evaluate(node => node === document.activeElement), true);
-        assert.equal(await tv.page.getByRole("dialog").getByText("Show Who's Watching whenever you return to Auger.", { exact: true }).count(), 1);
+        assert.equal(await tv.page.getByRole("dialog").getByText("Show Who's Watching whenever you return to Talka.", { exact: true }).count(), 1);
         assert.equal(await tv.page.locator('.settings-checkmark').count(), 1);
         const offset = await tv.page.locator(".settings-checkmark").evaluate(node => {
             const mark = node.getBoundingClientRect(), option = node.parentElement!.getBoundingClientRect();
@@ -1738,9 +1738,9 @@ async function helpFor(tv: Tv, key: string): Promise<string | null> {
 test("Profile Selection caption follows the chosen launch behavior", async () => {
     const { tv } = await setup();
     const captions = {
-        "Every Time": "Show Who's Watching whenever you return to Auger.",
-        "After 1 Hour": "Show Who's Watching when you've been away from Auger for 1 hour.",
-        "After 12 Hours": "Show Who's Watching when you've been away from Auger for 12 hours.",
+        "Every Time": "Show Who's Watching whenever you return to Talka.",
+        "After 1 Hour": "Show Who's Watching when you've been away from Talka for 1 hour.",
+        "After 12 Hours": "Show Who's Watching when you've been away from Talka for 12 hours.",
         Automatic: "Use the profile selected for the current TV user. A protected profile can reopen without asking for its PIN.",
     } as const;
     try {
@@ -1888,7 +1888,7 @@ test("Paired Silo Profile shows the profile this TV reopens and opens the profil
         assert.equal(await tv.page.locator('.settings-section-header:first-of-type ~ [data-focus="paired-profile"]').count(), 1, "it shares the first section with Profile Selection");
         assert.equal(await tv.page.locator('[data-focus="paired-profile"] .settings-row-value').textContent(), "Not paired");
         await tv.page.locator('[data-focus="paired-profile"]').focus();
-        await tv.page.locator(".settings-help").getByText("This TV user context is not set to keep separate app preferences. Auger uses the profile pairing available to the current app context, and you can change it here at any time. Ask Every Time is on, so Auger will still show Who's Watching at launch.", { exact: true }).waitFor();
+        await tv.page.locator(".settings-help").getByText("This TV user context is not set to keep separate app preferences. Talka uses the profile pairing available to the current app context, and you can change it here at any time. Ask Every Time is on, so Auger will still show Who's Watching at launch.", { exact: true }).waitFor();
         await tv.page.locator('[data-focus="remember-profile"]').click();
         await tv.page.getByRole("radio", { name: "Automatic", exact: true }).click();
         await tv.eventually(async () => await tv.page.locator('[data-focus="paired-profile"] .settings-row-value').textContent() === "Laura", "remembered profile name");
@@ -1971,7 +1971,7 @@ test("Apple Settings rail enters the first row, shows separate values and restor
         await tv.page.getByRole("button", { name: "Cancel", exact: true }).click();
         assert.equal(await tv.page.locator(":focus").getAttribute("data-focus"), "settings-signout");
         await tv.page.locator('[data-focus="supportAbout"]').focus();
-        assert.equal(await tv.page.locator(".settings-info-row", { hasText: "Auger Version" }).locator(".settings-row-value").textContent(), "0.0.1");
+        assert.equal(await tv.page.locator(".settings-info-row", { hasText: "Talka Version" }).locator(".settings-row-value").textContent(), "0.0.1");
         assert.equal(await tv.page.getByRole("button", { name: /nav.*menu|synced.*menu/i }).count(), 0);
     } finally { await tv.page.context().close(); }
 });
@@ -2692,7 +2692,7 @@ test("Support & About opens Acknowledgements with TMDB's logo and required notic
         await credits.getByText("This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.", { exact: true }).waitFor();
         await credits.getByText("Profile avatars", { exact: true }).waitFor();
         assert.match(await credits.textContent() ?? "", /Davis Uche.*creativecommons\.org\/licenses\/by\/4\.0/);
-        await credits.getByText("These names and logos belong to their owners. Auger is not affiliated with or endorsed by them.", { exact: true }).waitFor();
+        await credits.getByText("These names and logos belong to their owners. Talka is not affiliated with or endorsed by them.", { exact: true }).waitFor();
         await tv.page.keyboard.press("ArrowUp");
         assert.equal(await tv.focused(), "done", "Up from the top of the document reaches Done");
         await tv.page.keyboard.press("ArrowDown");

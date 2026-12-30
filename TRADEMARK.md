@@ -1,5 +1,8 @@
 # Trademark Notice
 
+Talka for Samsung TV is a modified version of Auger. It uses its own name and logo, says where it comes from, and is not affiliated with,
+sponsored by or endorsed by the Auger project. What follows is Auger's own notice, kept as it is.
+
 Auger is an independent, third-party Samsung TV client for Silo.
 It is not made by, operated by, sponsored by, or affiliated with Silo Media L.L.C.
 

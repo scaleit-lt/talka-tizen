@@ -133,7 +133,7 @@ export interface BrowseOptions {
     readonly profileAvatarText?: string;
     readonly clock?: Clock;
     readonly diagnostics?: DiagnosticsCollector;
-    readonly sendDiagnostics?: (collector: DiagnosticsCollector, signal: AbortSignal, category?: DiagnosticsCategory) => Promise<DiagnosticsSendResult>;
+    readonly sendDiagnostics?: ((collector: DiagnosticsCollector, signal: AbortSignal, category?: DiagnosticsCategory) => Promise<DiagnosticsSendResult>) | null;
     readonly publicStorage?: PublicStorage;
     /** Replaces the `<audio>` element behind theme music. For tests. */
     readonly themeOutput?: (grant: ThemePlayback) => ThemeAudioOutput;

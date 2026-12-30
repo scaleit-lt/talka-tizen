@@ -257,7 +257,7 @@ export class Skyline {
         this.tabs.setAttribute("role", "tablist");
         const wordmark = el("img", "skyline-wordmark");
         wordmark.src = "img/auger-wordmark.png";
-        wordmark.alt = "Auger";
+        wordmark.alt = "Talka";
         this.nav.append(wordmark, this.tabs, this.tools);
         this.selector.setAttribute("role", "menu");
         this.selector.hidden = true;

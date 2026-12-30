@@ -33,7 +33,7 @@ const credits = (): readonly Credit[] => [
 ];
 
 const OPEN_SOURCE: readonly string[] = [
-    "Auger for Samsung TV is free software under the GNU Affero General Public License, version 3 or later, and comes with no warranty. Source code: https://github.com/threadalus/Auger-Tizen",
+    "Talka for Samsung TV is a modified version of Auger (https://github.com/threadalus/Auger-Tizen), which is not affiliated with it. It is free software under the GNU Affero General Public License, version 3 or later, and comes with no warranty. Source code: https://github.com/scaleit-lt/talka-tizen",
     "abortcontroller-polyfill by molsson — MIT License",
     "core-js by Denis Pushkarev and CoreJS Company — MIT License",
     "FormatJS — MIT License",
