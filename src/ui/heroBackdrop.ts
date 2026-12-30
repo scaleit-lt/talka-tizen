@@ -14,6 +14,7 @@ import { decodeThumbhash } from "./thumbhash.ts";
 import { el, onDecoded } from "./screen.ts";
 import { artworkMark } from "./defaultArtwork.ts";
 import { artworkBitmap, canReadArtwork } from "./artworkFetch.ts";
+import { rowsStill } from "./artworkQueue.ts";
 import { heroArtAvailable, prepareHeroArt } from "./heroArt.ts";
 import { fadeTowardRows, fadeTowardText } from "./heroFade.ts";
 import { rgbaPixels, SAMPLE_EDGE, samplePalette, thumbSize, type RGB, type Tints } from "./heroPalette.ts";
@@ -564,7 +565,8 @@ function prepareInFrame(frame: HTMLElement, image: HTMLImageElement, url: string
         return baked;
     };
     const placeholder = place(true);
-    prepareHeroArt(url, { width: Math.ceil(ART_FRAME_WIDTH), height: ART_FRAME_HEIGHT, rtl }, () => frame.isConnected).then(art => {
+    // Not begun while the rows slide: moving on quickly then reads no backdrop that nobody sees.
+    rowsStill().then(() => frame.isConnected ? prepareHeroArt(url, { width: Math.ceil(ART_FRAME_WIDTH), height: ART_FRAME_HEIGHT, rtl }, () => frame.isConnected) : "stale").then(art => {
         if (art === "stale") return;
         if (art === undefined) {
             frame.classList.remove("hero-art-prepared");

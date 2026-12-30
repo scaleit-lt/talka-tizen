@@ -24,3 +24,6 @@ What is different, all with Performance Mode off and the look unchanged:
 - Home is built once when a profile is opened. The badge settings, and the badges of Continue Watching, are kept on the TV from the last visit
   (`presentationSettings.ts`, `homeEnrichment.ts`); a new answer changes the badges on the cards already there (`refreshCardBadges`), and rows
   that come back the same from the server are left alone.
+- Card pictures on Home are shown between moves, five at a time and those on screen first (`src/ui/artworkQueue.ts`), so pictures that are still
+  loading do not hold the rows up. Large ones are shrunk one at a time, a backdrop is not read while the rows slide, and Home asks Silo for its
+  300 px posters instead of the 500 px ones. Only a picture that is on screen fades in.

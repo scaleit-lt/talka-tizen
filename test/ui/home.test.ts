@@ -1084,6 +1084,8 @@ journey("card artwork fades in over 0.12 s once it loads, and decoded artwork pa
     const image = tv.page.locator(`${POSTER} .browse-art-image`);
     await image.waitFor({ state: "attached" });
     assert.equal(await image.evaluate(node => getComputedStyle(node).opacity), "0", "nothing over the placeholder until the image decodes");
+    // Only a picture on screen fades in: one further down is there before anybody sees it.
+    await image.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
     cardArtGate();
     await tv.eventually(async () => await image.evaluate(node => node.classList.contains("is-loaded")), "loaded artwork");
     assert.deepEqual(await image.evaluate(node => { const style = getComputedStyle(node); return [style.transitionProperty, style.transitionDuration, style.transitionTimingFunction]; }), ["opacity", "0.12s", "ease-out"]);
@@ -1113,6 +1115,29 @@ journey("card artwork fades in over 0.12 s once it loads, and decoded artwork pa
 }, catalog => enrichHome(catalog, { "movie:m0006": { poster_url: "/art/gated-poster.svg" } }), undefined, { beforeMount: tv => {
     const gate = new Promise<void>(resolve => { cardArtGate = resolve; });
     void tv.page.route("**/art/gated-poster.svg", async route => { await gate; await route.fulfill({ contentType: "image/svg+xml", headers: { "cache-control": "max-age=3600" }, body: '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"/>' }); });
+} });
+
+let lateArtGate: () => void = () => undefined;
+journey("card pictures that arrive during a move wait for the gap after it, then show at most five at a time", async tv => {
+    await tv.eventually(async () => tv.pendingReplies === 0, "Home answers delivered");
+    await tv.page.evaluate(() => {
+        const log: { at: number; count: number }[] = [];
+        (window as unknown as { shows: typeof log }).shows = log;
+        new MutationObserver(changes => { log.push({ at: performance.now(), count: new Set(changes.map(change => change.target as Element).filter(node => node.matches(".browse-art-image.is-loaded"))).size }); })
+            .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
+        window.addEventListener("keydown", () => { (window as unknown as { lastKey: number }).lastKey = performance.now(); }, true);
+    });
+    await tv.page.locator('.home-section .browse-card').first().focus();
+    await tv.remote(39);
+    lateArtGate();
+    const pending = (): Promise<number> => tv.page.evaluate(() => [...document.querySelectorAll<HTMLImageElement>(".home-section .browse-art-image")].filter(image => image.complete && image.naturalWidth > 0 && !image.classList.contains("is-loaded")).length);
+    await tv.eventually(async () => (await tv.page.evaluate(() => (window as unknown as { shows: { count: number }[] }).shows.reduce((sum, show) => sum + show.count, 0))) > 5 && await pending() === 0, "every picture that loaded is shown");
+    const { shows, lastKey } = await tv.page.evaluate(() => { const seen = window as unknown as { shows: { at: number; count: number }[]; lastKey: number }; return { shows: seen.shows.filter(show => show.count > 0), lastKey: seen.lastKey }; });
+    assert.ok(shows.every(show => show.count <= 5), `at most five in one paint: ${JSON.stringify(shows)}`);
+    assert.ok((shows[0]?.at ?? 0) - lastKey >= 200, `none while the rows slide: ${lastKey} ${JSON.stringify(shows)}`);
+}, undefined, undefined, { beforeMount: tv => {
+    const gate = new Promise<void>(resolve => { lateArtGate = resolve; });
+    void tv.page.route("**/art/**", async route => { await gate; await route.fallback(); });
 } });
 
 let releaseBackdrop: () => void = () => undefined;
@@ -1151,7 +1176,7 @@ journey("Home reveals the marquee backdrop, title logo and card art only once ea
     const logo = tv.page.locator(".skyline-marquee-layer:not(.skyline-outgoing) img.skyline-logo");
     await tv.eventually(async () => (await held()).includes("/art/decode-logo.svg"), "logo decode requested");
     assert.equal(await logo.count(), 0, "the text title stays until the logo decodes");
-    await tv.page.evaluate(() => { for (const entry of (window as unknown as HeldDecodes).siloHeldDecodes) entry.release(); });
+    await tv.page.evaluate(() => { const all = (window as unknown as HeldDecodes).siloHeldDecodes; for (const entry of all) entry.release(); all.push = (entry: HeldDecodes["siloHeldDecodes"][number]) => { entry.release(); return 0; }; });
     await tv.eventually(async () => await frame.getAttribute("data-art") === "loaded", "decoded backdrop");
     await tv.eventually(async () => await poster.evaluate(node => node.classList.contains("is-loaded")), "decoded poster");
     await logo.waitFor();
@@ -1829,7 +1854,7 @@ journey("a late artwork probe defers to Card actions and preserves watched inval
     await tv.eventually(async () => !(await homeTitles(tv)).includes("movie:m0004"), "watched membership refresh retained");
     // Closing resumes the deferred reload; the landed change then rereads, as HomeViewModel never applies a read begun before it.
     await tv.eventually(async () => tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).length === reads + 2, "reread after the change");
-    for (const request of tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).slice(reads)) assert.equal(request.path, "/home/sections?image_size=medium&logo_width=880&backdrop_width=1344");
+    for (const request of tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).slice(reads)) assert.equal(request.path, "/home/sections?image_size=medium&logo_width=880&backdrop_width=1344&poster_width=273");
 }, catalog => {
     imageCapabilities(catalog, true);
     const details = new FakeDetails();
@@ -1924,7 +1949,7 @@ journey("fresh slot sizing upgrades incomplete remembered Home artwork", async (
     await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
     const focus = await tv.focused();
     heldImageProbe.release();
-    await tv.eventually(async () => tv.fake.requests.some(request => request.path === "/home/sections?image_size=medium&logo_width=880&backdrop_width=1344"), "remembered artwork upgraded");
+    await tv.eventually(async () => tv.fake.requests.some(request => request.path === "/home/sections?image_size=medium&logo_width=880&backdrop_width=1344&poster_width=273"), "remembered artwork upgraded");
     assert.equal(await tv.focused(), focus);
 }, catalog => imageCapabilities(catalog, false), (_settings, tv) => { heldImageProbe = tv.fake.hold("/images/capabilities", true); });
 
@@ -1946,7 +1971,7 @@ journey("a pending optional image probe cannot block cold Home", async tv => {
     await tv.eventually(() => tv.page.evaluate(() => window.browseHarness.hasImageCapabilityCache()), "image capability cached");
     assert.equal(await tv.focused(), focus);
     await tv.eventually(async () => tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).length === 2, "cold artwork upgraded");
-    assert.equal(tv.fake.requests.filter(request => request.path.startsWith("/home/sections"))[1]?.path, "/home/sections?image_size=medium&logo_width=880&backdrop_width=1344");
+    assert.equal(tv.fake.requests.filter(request => request.path.startsWith("/home/sections"))[1]?.path, "/home/sections?image_size=medium&logo_width=880&backdrop_width=1344&poster_width=273");
     await tv.eventually(async () => (await tv.page.locator('.skyline-marquee-art:not(.skyline-outgoing) .skyline-backdrop').getAttribute("src"))?.includes("width=1344") === true, "upgraded artwork displayed");
     assert.deepEqual(await homeTitles(tv), titles, "artwork changes cannot replace content or metadata");
     assert.equal(await tv.focused(), focus);
@@ -2015,7 +2040,7 @@ journey("a late image answer waits for Home return without replacing Details", a
 }, catalog => imageCapabilities(catalog, true), (_settings, tv) => { heldImageProbe = tv.fake.hold("/images/capabilities", true); });
 
 for (const [server, setup, expected] of [
-    ["takes per-slot widths", (catalog: FakeHome) => imageCapabilities(catalog, true), "/home/sections?image_size=medium&logo_width=880&backdrop_width=1344"],
+    ["takes per-slot widths", (catalog: FakeHome) => imageCapabilities(catalog, true), "/home/sections?image_size=medium&logo_width=880&backdrop_width=1344&poster_width=273"],
     ["takes one size only", (catalog: FakeHome) => imageCapabilities(catalog, false), "/home/sections?image_size=large"],
     ["has no image capability", () => undefined, "/home/sections?image_size=large"],
 ] as const) {

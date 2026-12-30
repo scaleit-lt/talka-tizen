@@ -35,6 +35,12 @@ test("tvOS asks for the 1344 fill width at display scale without inflating poste
         "/catalog/items/episode%3Ae?image_size=medium&logo_width=880&backdrop_width=1344");
 });
 
+test("Home asks for the 300 px poster rung at display scale, and leaves a denser screen its medium posters", () => {
+    const slots = { ...capability, slotWidthParams: { poster: "poster_width", backdrop: "backdrop_width" } };
+    assert.deepEqual(homeArtworkQuery(slots, 1), { image_size: "medium", backdrop_width: "1344", poster_width: "273" });
+    assert.equal(homeArtworkQuery(slots, 2).poster_width, undefined);
+});
+
 test("Details asks for Apple TV's detail slot widths, so cast photos are not fetched at 500 px for a 200 px circle", () => {
     const slots = { ...capability, slotWidthParams: { poster: "poster_width", backdrop: "backdrop_width", logo: "logo_width", still: "still_width", photo: "photo_width" } };
     assert.deepEqual(detailArtworkQuery(slots, 1), { image_size: "medium", logo_width: "880", backdrop_width: "1344", poster_width: "460", photo_width: "200" });
