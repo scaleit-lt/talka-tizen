@@ -15,9 +15,10 @@ import type { HomeDismissal } from "../api/detailOperations.ts";
 import { artworkMark, artworkSymbol, defaultArtwork, type ArtworkSymbol, type DefaultArtworkFactory } from "./defaultArtwork.ts";
 import { blurEpisodeStill, cardUsesBackdrop, hidesCardImage, type EpisodeSpoilerSettings } from "./episodeSpoilers.ts";
 import { thumbhashCanvas } from "./heroBackdrop.ts";
-import { el, onDecoded } from "./screen.ts";
+import { el } from "./screen.ts";
 import type { MediaChoice } from "./watchPartyChoice.ts";
 import { artworkBitmap, canReadArtwork } from "./artworkFetch.ts";
+import { inTurn, showWhenStill } from "./artworkQueue.ts";
 import { performanceMode } from "./performanceMode.ts";
 
 /** Home artwork widths in browse.css (Apple SiloTheme poster and EpisodeThumbCard widths); badges scale from them. */
@@ -222,7 +223,7 @@ export function artwork(className: string, reference: string | undefined, baseUr
         shrinkOnLoad(image, box, src);
         image.src = downscaledCopies.get(src)?.copy ?? src;
     } else {
-        onDecoded(image, () => image.classList.add("is-loaded"));
+        image.addEventListener("load", () => { fadeIn(image); });
         image.src = src;
     }
     if (image.complete && image.naturalWidth > 0) image.classList.add("is-cached");
@@ -230,20 +231,27 @@ export function artwork(className: string, reference: string | undefined, baseUr
     return box;
 }
 
+/** Shows a loaded picture once it is decoded; on Home, once the rows stand still. */
+function fadeIn(image: HTMLImageElement): void {
+    const shown = (seen: boolean): void => { image.classList.add("is-loaded"); if (!seen) image.classList.add("is-cached"); };
+    if (image.closest(".skyline-home") !== null) { showWhenStill(image, shown); return; }
+    const loaded = (): void => shown(true);
+    void image.decode().then(loaded, loaded);
+}
+
 /** Swaps large card art for a copy downscaled to its drawn size, then fades it in. */
 function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): void {
     const pending = downscaling;
     let shrinking = false;
     image.addEventListener("load", () => {
-        const loaded = (): void => { image.classList.add("is-loaded"); };
         if (image.getAttribute("src") !== src) {
             // A copy made for a smaller box goes back to the original, which is downscaled again for this one.
             if (undersized(image, box)) { image.src = src; return; }
-            void image.decode().then(loaded, loaded);
+            fadeIn(image);
             return;
         }
         const size = pending !== downscaling || shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
-        if (size === undefined) { void image.decode().then(loaded, loaded); return; }
+        if (size === undefined) { fadeIn(image); return; }
         shrinking = true;
         // A second card may have finished the copy while this lazy image waited off screen.
         const cached = downscaledCopies.get(src);
@@ -252,14 +260,21 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
             return;
         }
         // A slow read shows the original rather than leaving the card blank until the read times out.
-        const reveal = window.setTimeout(() => { void image.decode().then(loaded, loaded); }, DOWNSCALE_GRACE_MS);
-        void downscaledArtwork(src, size).then(small => {
+        let reveal: number | undefined;
+        const read = (): Promise<string | undefined> => {
+            // Another card may have had its turn with the same picture.
+            const copied = downscaledCopies.get(src);
+            if (copied !== undefined && copied.width >= size.width) return Promise.resolve(copied.copy);
+            reveal = window.setTimeout(() => { fadeIn(image); }, DOWNSCALE_GRACE_MS);
+            return downscaledArtwork(src, size);
+        };
+        void (image.closest(".skyline-home") === null ? read() : inTurn(read)).then(small => {
             window.clearTimeout(reveal);
             if (pending !== downscaling) return;
-            if (small === undefined) { unshrinkable.add(src); void image.decode().then(loaded, loaded); return; }
-            rememberDownscaled(src, small, size.width);
+            if (small === undefined) { unshrinkable.add(src); fadeIn(image); return; }
+            if (downscaledCopies.get(src)?.copy !== small) rememberDownscaled(src, small, size.width);
             if (image.isConnected && image.getAttribute("src") === src) image.src = small;
-            else void image.decode().then(loaded, loaded);
+            else fadeIn(image);
         });
     });
 }

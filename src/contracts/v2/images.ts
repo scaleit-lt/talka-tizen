@@ -48,6 +48,8 @@ const MAX_SLOT_WIDTH = 7680;
 const HERO_FILL_WIDTH = 1344;
 const WATCH_PARTY_BACKDROP_WIDTH = 1920;
 const LARGE_BACKDROP_WIDTH = 2560;
+/** The widest poster on Home, For You and the library pages, 260 px, with its focus growth. */
+const HOME_POSTER_PIXELS = 273;
 
 function slotPixels(capability: ImageCapabilities, slot: string, points: number, scale: number): number | undefined {
     const name = capability.slotWidthParams[slot];
@@ -84,6 +86,9 @@ export function homeArtworkQuery(capability: ImageCapabilities | undefined, scal
     const name = capability.slotWidthParams.backdrop;
     const pixels = heroBackdropPixels(capability, scale);
     if (name !== undefined && name !== "" && pixels !== undefined) query[name] = String(pixels);
+    // Fork: "medium" is a 500 px poster, drawn at 185 to 273 px here. Silo keeps a 300 px one, which reads and decodes in about a third of the time.
+    const poster = capability.slotWidthParams.poster;
+    if (scale <= 1 && poster !== undefined && poster !== "") query[poster] = String(HOME_POSTER_PIXELS);
     return query;
 }
 
