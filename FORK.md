@@ -31,3 +31,5 @@ What is different, all with Performance Mode off and the look unchanged:
   screens. The next page of titles goes in between two moves, and posters appear in the same small batches as on Home.
 - The bundle for Tizen 8 and later is minified, because the TV compiles it at every start. The legacy bundle is unchanged. A stack trace from a
   TV shows short names; build with `minify: false` in `scripts/build.mjs` to read one.
+- Home's rows are kept while a title is open (`keptRows` in `src/ui/browseViews.ts`) and put back on return. A row is built again only when its
+  titles or the look of its cards changed, or a picture in it failed. The rows around the old place are drawn first (`restOnReturn`).

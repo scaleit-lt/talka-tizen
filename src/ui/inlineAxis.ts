@@ -23,3 +23,8 @@ export function holdScroll(element: Element): () => void {
     for (let node = element.parentElement; node !== null; node = node.parentElement) places.push([node, node.scrollLeft, node.scrollTop]);
     return () => { for (const [node, left, top] of places) { node.scrollLeft = left; node.scrollTop = top; } };
 }
+
+/** Whether `element` is scrolled away from its start. The start is 0 in both directions; right to left counts down from it. */
+export function scrolledAside(element: Element | null): boolean {
+    return element !== null && element.scrollLeft !== 0;
+}
