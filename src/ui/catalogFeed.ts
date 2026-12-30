@@ -6,6 +6,7 @@ import type { Card, CatalogPage } from "../contracts/v2/catalog.ts";
 import { textLanguage } from "../i18n/translate.ts";
 import type { FocusItem, Zone } from "./browseFocus.ts";
 import { cardItem, type ViewContext } from "./browseViews.ts";
+import { appendToRows, restFarRows, restsFarRows } from "./farRows.ts";
 import { SPINNER_ICON } from "./requestsScene.ts";
 import { el } from "./screen.ts";
 
@@ -23,6 +24,8 @@ interface FeedNode {
     failedTop: number | undefined;
     more: () => void;
     readonly scale: number;
+    /** Fork: columns of the row groups that rest off screen (farRows.ts); undefined for one plain grid. */
+    readonly rows: number | undefined;
     readonly hidesImages: boolean;
     /** The language the cards' text was written in: a card keeps its captions and ribbons, so a language that lands later needs new cards. */
     readonly language: string;
@@ -50,16 +53,17 @@ export function feedGridMinWidth(columns: number, scale: number): number {
     return columns * 260 * scale + (columns - 1) * 40;
 }
 
-export function feedGrid(owner: object, page: CatalogPage, context: ViewContext, lead: number, busy: boolean, more: () => void, columns = FEED_COLUMNS, posterWidth = 260, gridWidth?: number): FeedGrid {
+export function feedGrid(owner: object, page: CatalogPage, context: ViewContext, lead: number, busy: boolean, more: () => void, columns = FEED_COLUMNS, posterWidth = 260, gridWidth?: number, restFar = false): FeedGrid {
     let feed = feeds.get(owner);
     const scale = context.posterScale?.() ?? 1;
     const overlays = context.cardOverlays?.();
     const hidesImages = context.spoilers?.().hidesImages ?? false;
     const language = textLanguage();
+    const rows = restFar && restsFarRows() ? columns : undefined;
     const extends_ = feed !== undefined && feed.cards.length <= page.items.length && feed.cards.every((card, index) => page.items[index] === card);
-    if (feed === undefined || !extends_ || feed.scale !== scale || feed.overlays !== overlays || feed.hidesImages !== hidesImages || feed.language !== language) {
+    if (feed === undefined || !extends_ || feed.scale !== scale || feed.rows !== rows || feed.overlays !== overlays || feed.hidesImages !== hidesImages || feed.language !== language) {
         stopFeed(owner);
-        feed = { node: el("div", "browse-grid catalog-grid"), cards: [], items: [], observer: undefined, watched: 0, failedTop: undefined, more, scale, overlays, hidesImages, language };
+        feed = { node: el("div", rows === undefined ? "browse-grid catalog-grid" : "browse-grid catalog-grid feed-grouped"), cards: [], items: [], observer: undefined, watched: 0, failedTop: undefined, more, scale, rows, overlays, hidesImages, language };
         feeds.set(owner, feed);
     }
     feed.node.style.setProperty("--grid-columns", String(columns));
@@ -71,8 +75,10 @@ export function feedGrid(owner: object, page: CatalogPage, context: ViewContext,
         const item = cardItem(card, { ...context, homeCaptions: true, overlays, posterWidth });
         if (item === undefined) continue;
         feed.items.push(item);
-        feed.node.appendChild(item.element);
+        if (rows === undefined) feed.node.appendChild(item.element);
+        else appendToRows(feed.node, item.element, rows);
     }
+    if (feed.rows !== undefined) restFarRows(feed.node);
     // Leave the armed observer alone while a page is in flight. Recreating it would see the same end and read again.
     if (!busy) watchEnd(feed, page.nextCursor !== undefined, lead);
     const spinner = busy && feed.items.length > 0 ? [loadingMore()] : [];

@@ -17,7 +17,7 @@ test("the WGT stage ships Inter 4.1 unmodified with its OFL and loads it from th
     for (const { name, css } of stylesheets) {
         // Older TVs load a copy whose size axis is renamed; tizen5Lower.test.ts covers it.
         const file = name === "main.css" ? "InterVariable" : "InterVariable-legacy";
-        assert.match(css, new RegExp(`@font-face\\s*\\{[^}]*font-family:\\s*"Inter"[^}]*url\\("?\\.\\./fonts/${file}\\.woff2"?\\)`), name);
+        assert.match(css, new RegExp(`@font-face\\s*\\{[^}]*font-family:\\s*"?Inter"?\\s*;[^}]*url\\("?\\.\\./fonts/${file}\\.woff2"?\\)`), name);
         assert.ok(existsSync(join(stage, "fonts", `${file}.woff2`)), name);
         assert.match(css, /--silo-font:\s*"Inter",\s*system-ui,\s*sans-serif/, name);
         assert.doesNotMatch(css, /url\(["']?https?:/, `${name}: no remote font or CDN`);
@@ -29,7 +29,7 @@ test("the WGT stage ships Roboto Mono unmodified with its OFL and loads it from 
     assert.equal(sha256(join(stage, "fonts", "RobotoMono-Variable.ttf")), "66a80e79d17e4c7cabd162e2916578a4cc08fd19eef6e2a643305eae9c567b2b");
     assert.equal(sha256(join(stage, "fonts", "RobotoMono-LICENSE.txt")), "50ab8dd54680d3473f649c9db86fece88434d097c7834475c1c72d2f8c429215");
     for (const { name, css } of stylesheets) {
-        assert.match(css, /@font-face\s*\{[^}]*font-family:\s*"Roboto Mono"[^}]*url\("?\.\.\/fonts\/RobotoMono-Variable\.ttf"?\)/, name);
+        assert.match(css, /@font-face\s*\{[^}]*font-family:\s*"?Roboto Mono"?\s*;[^}]*url\("?\.\.\/fonts\/RobotoMono-Variable\.ttf"?\)/, name);
         assert.match(css, /--silo-mono:\s*"Roboto Mono",\s*ui-monospace,\s*monospace/, name);
     }
     assert.match(readFileSync(join(stage, "THIRD-PARTY-NOTICES.txt"), "utf8"), /Roboto Mono typeface[\s\S]*SIL Open Font License, Version 1\.1/);

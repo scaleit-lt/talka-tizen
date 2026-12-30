@@ -27,16 +27,21 @@ if (typeof window !== "undefined") window.addEventListener("keydown", () => {
     pressed = now();
 }, true);
 
-/** Resolves once no row is sliding: at once unless a key was just pressed. */
-export async function rowsStill(): Promise<void> {
-    for (let left = pressed + MOVE_MS - now(); left > 0; left = pressed + MOVE_MS - now()) await rest(left);
+/** Resolves once no row is sliding: at once unless a key was just pressed. While a key is held, after `limit` ms at the latest. */
+export async function rowsStill(limit = Infinity): Promise<void> {
+    const end = now() + limit;
+    for (;;) {
+        const left = Math.min(pressed + MOVE_MS, end) - now();
+        if (left <= 0) return;
+        await rest(left);
+    }
 }
 
 let turn: Promise<unknown> = Promise.resolve();
 
 /** Runs work that keeps a processor core busy (reading a large picture to shrink it) one piece at a time, each begun between moves. */
 export function inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const mine = turn.then(rowsStill).then(work);
+    const mine = turn.then(() => rowsStill()).then(work);
     turn = mine.catch(() => undefined);
     return mine;
 }

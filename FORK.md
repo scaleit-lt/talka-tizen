@@ -27,3 +27,7 @@ What is different, all with Performance Mode off and the look unchanged:
 - Card pictures on Home are shown between moves, five at a time and those on screen first (`src/ui/artworkQueue.ts`), so pictures that are still
   loading do not hold the rows up. Large ones are shrunk one at a time, a backdrop is not read while the rows slide, and Home asks Silo for its
   300 px posters instead of the 500 px ones. Only a picture that is on screen fades in.
+- A library's grid keeps rows far off screen undrawn (`src/ui/farRows.ts`), so scrolling through hundreds of titles stays as quick as the first
+  screens. The next page of titles goes in between two moves, and posters appear in the same small batches as on Home.
+- The bundle for Tizen 8 and later is minified, because the TV compiles it at every start. The legacy bundle is unchanged. A stack trace from a
+  TV shows short names; build with `minify: false` in `scripts/build.mjs` to read one.
