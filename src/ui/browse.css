@@ -1872,6 +1872,10 @@ html[data-performance-mode] .calendar-event:focus .browse-art { box-shadow: none
 .library-browse .catalog-grid { grid-template-columns: repeat(var(--grid-columns, 6), minmax(0, 1fr)); justify-items: center; column-gap: 40px; row-gap: 60px; padding: 0 0 48px; }
 .catalog-grid .browse-card { width: calc(260px * var(--poster-scale, 1)); padding: 0; border: 0; border-radius: 0; transition: none; }
 .catalog-grid .browse-card:focus { transform: none; box-shadow: none; }
+/* Fork: groups of rows, laid out as the one grid was (farRows.ts). */
+.library-browse .catalog-grid.feed-grouped { display: flex; flex-direction: column; }
+.feed-rows { display: grid; flex: none; grid-template-columns: repeat(var(--grid-columns, 6), minmax(0, 1fr)); justify-items: center; column-gap: 40px; row-gap: 60px; }
+.feed-rows-far { content-visibility: auto; }
 .catalog-grid .browse-art { width: calc(260px * var(--poster-scale, 1)); height: calc(390px * var(--poster-scale, 1)); border-radius: 12px; }
 .catalog-grid .browse-card-title { margin: 16px 0 4px; padding: 0; font-family: var(--silo-font); font-size: calc(24px * var(--silo-sf-cap-scale)); font-weight: 500; line-height: 29px; color: rgba(237,237,237,.45); text-align: center; }
 .catalog-grid .browse-card-subtitle { margin: 0; padding: 0; font-family: var(--silo-font); font-size: calc(20px * var(--silo-sf-cap-scale)); font-weight: 400; line-height: 24px; color: rgba(237,237,237,.32); text-align: center; }

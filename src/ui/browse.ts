@@ -89,6 +89,7 @@ import { isSectionRoute, SectionCatalog, type SectionRoute } from "./sectionCata
 import { rowShuffleScope, type CollectionShuffleScope } from "./profileHomeLayout.ts";
 import { readSectionCatalog, type SectionSnapshot } from "./sectionCatalogState.ts";
 import { activeFacetCount, BrowsePrefs, browseQuery, DEFAULT_FILTER, withValidSort } from "./libraryBrowse.ts";
+import { rowsStill } from "./artworkQueue.ts";
 import { stopFeed, waitForFeedEnd } from "./catalogFeed.ts";
 import { BROWSE_PAGE_SIZE, leavePanel } from "./libraryBrowseViews.ts";
 import type { BrowseChange, DiscoveryState } from "./libraryDiscovery.ts";
@@ -212,6 +213,8 @@ function unsupportedHomeItemLimit(error: unknown): boolean {
 const rememberedLibraryTabs = new Map<string, UserLibrary[]>();
 
 /** Longest an episode read waits for the image-capability probe before asking for the one-size still. */
+/** Fork: how long a loaded page of a library waits for a gap between moves while a key is held. */
+const APPEND_WAIT_MS = 700;
 const EPISODE_PROBE_WAIT_MILLISECONDS = 2000;
 
 /** The diagnostics screen a route belongs to: Details covers items, seasons and box sets. */
@@ -1923,6 +1926,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     return "noFilterMatches";
                 });
             }
+            // Fork: a page of cards is a long task, so it goes in between two moves.
+            if (append) await rowsStill(APPEND_WAIT_MS);
             return { snapshot, emptyReason };
         }, result => {
             state.snapshot = result.snapshot; state.emptyReason = result.emptyReason;
