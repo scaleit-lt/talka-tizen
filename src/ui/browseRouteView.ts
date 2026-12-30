@@ -57,6 +57,7 @@ export function routeView(current: Route, handlers: RouteHandlers): View {
                 chooseProfile: handlers.chooseProfile,
                 collectionCards: (section, rowTitle) => collectionRowCards(section, rowTitle, handlers),
                 dismisses: true,
+                keep: current,
             });
             // Apple tvOS HomeView shows only the feed while it has rows, whether a refresh is running or failed;
             // with no rows, a failure is the whole page.
