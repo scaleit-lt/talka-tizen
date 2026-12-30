@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.22.0] - 2026-12-30
+
+### Features
+
+- **Companion**: Add Catch Me Up to the title page, and Show original ([#1374](https://github.com/threadalus/Auger-Tizen/pull/1374), [`87d2969d`](https://github.com/threadalus/Auger-Tizen/commit/87d2969d))
+
+### Documentation
+
+- **Parity**: Record that Auger keeps Find Trailers ([#1377](https://github.com/threadalus/Auger-Tizen/pull/1377), [`fc896977`](https://github.com/threadalus/Auger-Tizen/commit/fc896977))
+
 ## [1.21.1] - 2026-12-30
 
 ### Fixes
