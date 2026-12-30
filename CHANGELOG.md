@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.24.0] - 2026-12-30
+
+### Features
+
+- **Updates**: Show when a new Auger version is available ([#1389](https://github.com/threadalus/Auger-Tizen/pull/1389), [`7e1252ec`](https://github.com/threadalus/Auger-Tizen/commit/7e1252ec))
+
+### Documentation
+
+- Point the Apps2Samsung catalog links at the renamed listing ([#1387](https://github.com/threadalus/Auger-Tizen/pull/1387), [`0db85dde`](https://github.com/threadalus/Auger-Tizen/commit/0db85dde))
+
 ## [1.23.0] - 2026-12-30
 
 ### Features
