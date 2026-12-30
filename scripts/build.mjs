@@ -66,6 +66,8 @@ const bundle = (entry, outfile, target, define = {}) => build({
     bundle: true,
     format: "iife",
     target,
+    // Fork: the TV reads and compiles the whole script at every start, so the modern bundle ships minified. The legacy one is rewritten below.
+    minify: target !== LEGACY_TARGET.engine,
     // app/fonts is copied beside js/; the stylesheet's relative URL must stay as written.
     external: ["../fonts/*"],
     define: { APP_VERSION: JSON.stringify(version), LEGACY_REGEX: target === LEGACY_TARGET.engine ? "true" : "undefined", ...define },
