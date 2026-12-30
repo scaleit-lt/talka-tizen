@@ -2865,3 +2865,21 @@ journey("a fast run of Up from the last Home row walks row by row and reaches th
     assert.equal(await tv.page.evaluate(() => document.activeElement?.closest("[data-section]")?.getAttribute("data-section")), "hero/opaque");
     assert.equal(homeReads(), reads);
 });
+
+journey("Back from a title puts the same Home rows back, with focus where it was, and draws them all again", async tv => {
+    const card = tv.page.locator('[data-section="for/you"] [data-focus="movie:m0007"]');
+    await card.focus();
+    await afterPaint(tv);
+    const look = () => tv.page.locator('[data-view="home"] [data-section]').evaluateAll(rows => rows.map(row => { const box = row.getBoundingClientRect(); return [row.getAttribute("data-section"), Math.round(box.top), Math.round(box.height)]; }));
+    const before = await look();
+    const rows = await tv.page.evaluateHandle(() => [...document.querySelectorAll('[data-view="home"] [data-section]')]);
+    await tv.remote(13);
+    await tv.page.locator('[data-view^="item:"]').first().waitFor();
+    await tv.remote(10009);
+    await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+    assert.equal(await tv.page.evaluate(() => document.activeElement?.getAttribute("data-focus")), "movie:m0007");
+    assert.equal(await rows.evaluate(kept => { const now = [...document.querySelectorAll('[data-view="home"] [data-section]')]; return now.length === kept.length && now.every((row, index) => row === kept[index]); }), true, "no row is built again");
+    assert.deepEqual(await look(), before, "every row stands where it stood");
+    await tv.eventually(async () => await tv.page.locator(".feed-rows-far").count() === 0, "rows that rested are drawn again");
+    assert.deepEqual(await look(), before);
+});
