@@ -231,10 +231,12 @@ export function artwork(className: string, reference: string | undefined, baseUr
     return box;
 }
 
-/** Shows a loaded picture once it is decoded; on Home, once the rows stand still. */
+/** Shows a loaded picture once it is decoded; on Home and in a library, once the rows stand still. */
 function fadeIn(image: HTMLImageElement): void {
     const shown = (seen: boolean): void => { image.classList.add("is-loaded"); if (!seen) image.classList.add("is-cached"); };
-    if (image.closest(".skyline-home") !== null) { showWhenStill(image, shown); return; }
+    // Nobody sees a picture in rows resting off screen (farRows.ts), and decoding it there makes the page lay those rows out.
+    if (image.closest(".feed-rows-far") !== null) { shown(false); return; }
+    if (image.closest(".skyline-home, .library-browse") !== null) { showWhenStill(image, shown); return; }
     const loaded = (): void => shown(true);
     void image.decode().then(loaded, loaded);
 }

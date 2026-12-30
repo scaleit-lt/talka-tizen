@@ -371,6 +371,28 @@ page("Browse's placeholders sit in the loaded grid's columns", async tv => {
     assert.deepEqual(skeleton, loaded);
 });
 
+page("a long library rests its far rows without moving a card, and a far card still takes focus", async tv => {
+    await openBrowse(tv);
+    const cards = tv.page.locator(".catalog-grid .browse-card");
+    await tv.eventually(async () => await cards.count() === 100, "first page");
+    const far = () => tv.page.evaluate(() => [...document.querySelectorAll(".feed-rows")].map(rows => rows.classList.contains("feed-rows-far")));
+    await tv.eventually(async () => (await far()).at(-1) === true, "the last rows rest");
+    assert.equal((await far())[0], false, "the rows on screen are drawn");
+    const places = (rest: boolean) => tv.page.evaluate(rest => {
+        const groups = [...document.querySelectorAll<HTMLElement>(".feed-rows")];
+        const resting = groups.map(rows => rows.className);
+        if (!rest) for (const rows of groups) rows.className = "feed-rows";
+        const tops = groups.map(rows => [rows.offsetTop, rows.offsetHeight]);
+        groups.forEach((rows, index) => { rows.className = resting[index]!; });
+        return tops;
+    }, rest);
+    assert.deepEqual(await places(true), await places(false), "resting changes no size");
+    await cards.last().focus();
+    assert.equal(await tv.page.evaluate(() => document.activeElement === [...document.querySelectorAll(".catalog-grid .browse-card")].at(-1)), true);
+    assert.equal((await far()).at(-1), false, "drawn as soon as it has focus");
+    await tv.eventually(async () => (await far())[0] === true, "the first rows rest once they are far");
+}, catalog => { for (let i = 61; i <= 160; i++) catalog.add({ id: `movie:x${i}`, type: "movie", title: `Extra ${i}`, libraryId: "12" }); });
+
 page("Browse's loading-more indicator spins under the grid", async tv => {
     await openBrowse(tv);
     await tv.eventually(async () => await tv.page.locator(".catalog-grid .browse-card").count() === 100, "first page");
