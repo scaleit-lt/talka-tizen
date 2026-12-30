@@ -1888,7 +1888,7 @@ test("Paired Silo Profile shows the profile this TV reopens and opens the profil
         assert.equal(await tv.page.locator('.settings-section-header:first-of-type ~ [data-focus="paired-profile"]').count(), 1, "it shares the first section with Profile Selection");
         assert.equal(await tv.page.locator('[data-focus="paired-profile"] .settings-row-value').textContent(), "Not paired");
         await tv.page.locator('[data-focus="paired-profile"]').focus();
-        await tv.page.locator(".settings-help").getByText("This TV user context is not set to keep separate app preferences. Talka uses the profile pairing available to the current app context, and you can change it here at any time. Ask Every Time is on, so Auger will still show Who's Watching at launch.", { exact: true }).waitFor();
+        await tv.page.locator(".settings-help").getByText("This TV user context is not set to keep separate app preferences. Talka uses the profile pairing available to the current app context, and you can change it here at any time. Ask Every Time is on, so Talka will still show Who's Watching at launch.", { exact: true }).waitFor();
         await tv.page.locator('[data-focus="remember-profile"]').click();
         await tv.page.getByRole("radio", { name: "Automatic", exact: true }).click();
         await tv.eventually(async () => await tv.page.locator('[data-focus="paired-profile"] .settings-row-value').textContent() === "Laura", "remembered profile name");
