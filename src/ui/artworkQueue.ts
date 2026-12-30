@@ -42,12 +42,17 @@ export async function rowsStill(limit = Infinity): Promise<void> {
 /** Without a press for this long, nobody is moving about. */
 const CALM_MS = 2000;
 
+const calm = new Set<() => void>();
+/** Runs what still waits for a calm moment, as the page it belongs to goes away. */
+export function finishCalmWork(): void { for (const run of [...calm]) run(); }
+
 /** Runs work that holds up the whole interface once nobody has pressed a key for a while, or as the app goes to the background. */
 export function whenCalm(work: () => void): void {
     let done = false;
-    const run = (): void => { if (done) return; done = true; document.removeEventListener("visibilitychange", hidden); timed("save", work); };
+    const run = (): void => { if (done) return; done = true; calm.delete(run); document.removeEventListener("visibilitychange", hidden); timed("save", work); };
     const hidden = (): void => { if (document.hidden) run(); };
     document.addEventListener("visibilitychange", hidden);
+    calm.add(run);
     const asked = now();
     const wait = (): void => {
         if (done) return;

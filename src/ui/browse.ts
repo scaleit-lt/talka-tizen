@@ -90,7 +90,7 @@ import { isSectionRoute, SectionCatalog, type SectionRoute } from "./sectionCata
 import { rowShuffleScope, type CollectionShuffleScope } from "./profileHomeLayout.ts";
 import { readSectionCatalog, type SectionSnapshot } from "./sectionCatalogState.ts";
 import { activeFacetCount, BrowsePrefs, browseQuery, DEFAULT_FILTER, withValidSort } from "./libraryBrowse.ts";
-import { rowsStill, whenCalm } from "./artworkQueue.ts";
+import { finishCalmWork, rowsStill, whenCalm } from "./artworkQueue.ts";
 import { steadyRows } from "./steadyRows.ts";
 import { paceSnapshots } from "../session/browseCache.ts";
 import { stopFeed, waitForFeedEnd } from "./catalogFeed.ts";
@@ -1145,6 +1145,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const teardown = (): void => {
         cancelOfflineRefresh();
         dropAhead();
+        finishCalmWork();
         paceSnapshots(undefined);
         if (torn) {
             return;
@@ -2096,6 +2097,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     aheadPages.set(key, { data, artworkQuery, at: clock.now() });
                 }
                 for (const library of libraries) {
+                    const opened = browseStack.root(`library:${aheadKey(library)}`);
+                    if (opened?.kind === "library" && opened.discovery?.mode === "Browse") continue;
                     const query = browseQuery(browsePrefs.saved(library) ?? DEFAULT_FILTER, library, 100), key = JSON.stringify(query);
                     if (clock.now() - (aheadGrids.get(key)?.at ?? -Infinity) < AHEAD_FRESH_MS) continue;
                     await rowsStill();

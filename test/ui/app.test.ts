@@ -293,6 +293,8 @@ appTest("first-time unreachable address retains the connect error", async tv => 
 for (const cached of [true, false]) appTest(`cold offline saved session opens Home (snapshot ${cached})`, async tv => {
     await signIn(tv, true);
     await tv.page.locator('[data-view="home"]').waitFor();
+    // Home's copy is written once the remote rests.
+    await tv.eventually(async () => await tv.page.evaluate(() => window.appHarness.storage.getItem("silo.browseSnapshots.v1")) !== null, "Home saved");
     if (!cached) await tv.page.evaluate(() => window.appHarness.storage.removeItem("silo.browseSnapshots.v1"));
     const codes = tv.fake.devices.size;
     tv.offline = true;
