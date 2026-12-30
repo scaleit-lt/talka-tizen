@@ -422,8 +422,8 @@ test("Settings pins its rail, resets pane scroll and keeps modal background geom
             for (const animation of first.getAnimations()) animation.finish();
             return { width: Number(first.getBoundingClientRect().width.toFixed(3)), height: Number(first.getBoundingClientRect().height.toFixed(3)), pitch: Number((second.getBoundingClientRect().top - first.getBoundingClientRect().top).toFixed(3)), icons: document.querySelectorAll('.settings-category-icon').length };
         });
-        // The focused 472×78 row grows around its centre by Apple's 1.012.
-        assert.deepEqual(rail, { width: 477.664, height: 78.936, pitch: 83.468, icons: 6 });
+        // Fork: the focused 472×78 row keeps its size.
+        assert.deepEqual(rail, { width: 472, height: 78, pitch: 83, icons: 6 });
         const railDetails = await tv.page.evaluate(() => ({
             signOutIcon: document.querySelector('[data-focus="settings-signout"] svg') !== null,
             iconSize: getComputedStyle(document.querySelector('.settings-category-icon svg')!).width,
@@ -534,7 +534,7 @@ test("Settings pane rows snap on press and cancellation, then open on Select rel
         await tv.page.keyboard.press("Shift");
         assert.equal(await row.getAttribute("data-pressed"), null);
         assert.deepEqual(await row.evaluate(node => ({ transform: getComputedStyle(node).transform, animations: node.getAnimations().length })),
-            { transform: "matrix(1.012, 0, 0, 1.012, 0, 0)", animations: 0 }, "ending a press snaps back without animating");
+            { transform: "matrix(1, 0, 0, 1, 0, 0)", animations: 0 }, "ending a press snaps back without animating");
         await tv.page.keyboard.up("Enter");
         assert.equal(await tv.page.getByRole("radio").count(), 0, "the cancelled release does not run");
         await holdSettingsRow(tv, row);
@@ -1435,7 +1435,7 @@ test("measured Settings pickers centre the selected choice and privacy handoff",
         await tv.page.locator('[data-focus="remember-profile"]').click();
         assert.equal(await tv.page.getByRole("dialog").count(), 1);
         assert.equal(await tv.page.getByRole("radio", { checked: true }).evaluate(node => node === document.activeElement), true);
-        assert.equal(await tv.page.getByRole("dialog").getByText("Show Who's Watching whenever you return to Auger.", { exact: true }).count(), 1);
+        assert.equal(await tv.page.getByRole("dialog").getByText("Show Who's Watching whenever you return to Talka.", { exact: true }).count(), 1);
         assert.equal(await tv.page.locator('.settings-checkmark').count(), 1);
         const offset = await tv.page.locator(".settings-checkmark").evaluate(node => {
             const mark = node.getBoundingClientRect(), option = node.parentElement!.getBoundingClientRect();
@@ -1738,9 +1738,9 @@ async function helpFor(tv: Tv, key: string): Promise<string | null> {
 test("Profile Selection caption follows the chosen launch behavior", async () => {
     const { tv } = await setup();
     const captions = {
-        "Every Time": "Show Who's Watching whenever you return to Auger.",
-        "After 1 Hour": "Show Who's Watching when you've been away from Auger for 1 hour.",
-        "After 12 Hours": "Show Who's Watching when you've been away from Auger for 12 hours.",
+        "Every Time": "Show Who's Watching whenever you return to Talka.",
+        "After 1 Hour": "Show Who's Watching when you've been away from Talka for 1 hour.",
+        "After 12 Hours": "Show Who's Watching when you've been away from Talka for 12 hours.",
         Automatic: "Use the profile selected for the current TV user. A protected profile can reopen without asking for its PIN.",
     } as const;
     try {
@@ -1888,7 +1888,7 @@ test("Paired Silo Profile shows the profile this TV reopens and opens the profil
         assert.equal(await tv.page.locator('.settings-section-header:first-of-type ~ [data-focus="paired-profile"]').count(), 1, "it shares the first section with Profile Selection");
         assert.equal(await tv.page.locator('[data-focus="paired-profile"] .settings-row-value').textContent(), "Not paired");
         await tv.page.locator('[data-focus="paired-profile"]').focus();
-        await tv.page.locator(".settings-help").getByText("This TV user context is not set to keep separate app preferences. Auger uses the profile pairing available to the current app context, and you can change it here at any time. Ask Every Time is on, so Auger will still show Who's Watching at launch.", { exact: true }).waitFor();
+        await tv.page.locator(".settings-help").getByText("This TV user context is not set to keep separate app preferences. Talka uses the profile pairing available to the current app context, and you can change it here at any time. Ask Every Time is on, so Talka will still show Who's Watching at launch.", { exact: true }).waitFor();
         await tv.page.locator('[data-focus="remember-profile"]').click();
         await tv.page.getByRole("radio", { name: "Automatic", exact: true }).click();
         await tv.eventually(async () => await tv.page.locator('[data-focus="paired-profile"] .settings-row-value').textContent() === "Laura", "remembered profile name");
@@ -1971,7 +1971,7 @@ test("Apple Settings rail enters the first row, shows separate values and restor
         await tv.page.getByRole("button", { name: "Cancel", exact: true }).click();
         assert.equal(await tv.page.locator(":focus").getAttribute("data-focus"), "settings-signout");
         await tv.page.locator('[data-focus="supportAbout"]').focus();
-        assert.equal(await tv.page.locator(".settings-info-row", { hasText: "Auger Version" }).locator(".settings-row-value").textContent(), "0.0.1");
+        assert.equal(await tv.page.locator(".settings-info-row", { hasText: "Talka Version" }).locator(".settings-row-value").textContent(), "0.0.1");
         assert.equal(await tv.page.getByRole("button", { name: /nav.*menu|synced.*menu/i }).count(), 0);
     } finally { await tv.page.context().close(); }
 });
@@ -2207,8 +2207,8 @@ test("Settings uses the measured Apple pane margins and borderless sign out", as
             const signoutBox = signout.getBoundingClientRect();
             return { rail: Number(rail.getBoundingClientRect().x.toFixed(3)), row: row.getBoundingClientRect().x, width: row.getBoundingClientRect().width, header: header.getBoundingClientRect().y, signoutX: signoutBox.x, signoutWidth: signoutBox.width, signoutHeight: signoutBox.height, border: getComputedStyle(signout).borderWidth };
         }, null, () => true, "live Settings geometry");
-        // Focus moves the rail's drawn left edge to 168 - 472 × (1.012 - 1) / 2.
-        assert.deepEqual(geometry, { rail: 165.168, row: 712, width: 1016, header: 114, signoutX: 168, signoutWidth: 472, signoutHeight: 58, border: "0px" });
+        // Fork: focus does not move the rail's drawn edge.
+        assert.deepEqual(geometry, { rail: 168, row: 712, width: 1016, header: 114, signoutX: 168, signoutWidth: 472, signoutHeight: 58, border: "0px" });
     } finally { await tv.page.context().close(); }
 });
 
@@ -2223,7 +2223,7 @@ test("Settings rail rows are unframed at rest and on focus", async () => {
             const style = getComputedStyle(row);
             return { border: style.borderTopWidth, background: style.backgroundColor, color: style.color, width: Number(row.getBoundingClientRect().width.toFixed(3)), height: Number(row.getBoundingClientRect().height.toFixed(3)) };
         }, null, () => true, "focused rail row");
-        assert.deepEqual(focused, { border: "0px", background: "rgb(244, 244, 247)", color: "rgb(6, 6, 8)", width: 477.664, height: 78.936 });
+        assert.deepEqual(focused, { border: "0px", background: "rgb(244, 244, 247)", color: "rgb(6, 6, 8)", width: 472, height: 78 });
         const resting = await tv.page.locator('[data-focus="supportAbout"]').evaluate(node => {
             const style = getComputedStyle(node);
             return { border: style.borderTopWidth, background: style.backgroundColor };
@@ -2692,7 +2692,7 @@ test("Support & About opens Acknowledgements with TMDB's logo and required notic
         await credits.getByText("This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.", { exact: true }).waitFor();
         await credits.getByText("Profile avatars", { exact: true }).waitFor();
         assert.match(await credits.textContent() ?? "", /Davis Uche.*creativecommons\.org\/licenses\/by\/4\.0/);
-        await credits.getByText("These names and logos belong to their owners. Auger is not affiliated with or endorsed by them.", { exact: true }).waitFor();
+        await credits.getByText("These names and logos belong to their owners. Talka is not affiliated with or endorsed by them.", { exact: true }).waitFor();
         await tv.page.keyboard.press("ArrowUp");
         assert.equal(await tv.focused(), "done", "Up from the top of the document reaches Done");
         await tv.page.keyboard.press("ArrowDown");

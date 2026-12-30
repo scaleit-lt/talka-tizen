@@ -2657,7 +2657,7 @@ test("AI Subtitles… opens a language menu with Apple's headings and hints, and
         assert.ok(dialogBox !== null && Math.abs(dialogBox.width - 1280) <= 1 && Math.abs(dialogBox.height - 800) <= 1, JSON.stringify(dialogBox));
         assert.equal(await page.locator(".player-hud").evaluate(node => node.classList.contains("player-hud-covered") && (node as HTMLElement).inert), true, "HUD stays mounted but hidden/inert behind the dialog");
         assert.equal(await text(page, ".player-ai-title"), "AI Subtitles");
-        assert.equal(await text(page, ".player-ai-subtitle"), "Choose a language. Auger translates existing subtitles or transcribes the audio.");
+        assert.equal(await text(page, ".player-ai-subtitle"), "Choose a language. Talka translates existing subtitles or transcribes the audio.");
         assert.equal(await page.locator('[data-focus="ai-language-back"]').count(), 0, "no focusable Back row inside TVSubtitleDialog");
         assert.equal(await text(page, ".player-subtitle-dialog-back-text"), "Back to Subtitles");
         const headings = await page.evaluate(() => Array.from(document.querySelectorAll(".player-ai-menu .player-menu-heading")).map(node => node.textContent));
@@ -2814,7 +2814,7 @@ test("Back leaves the AI menu for the AI Subtitles… row, and no AI row shows w
 });
 const text = (page: Page, selector: string): Promise<string> => page.locator(selector).innerText();
 // PlayerViewModel.connectionLostMessage (silo-apple b54fefb1): Apple's give-up after a lost connection, drawn on two lines.
-const CONNECTION_LOST = "Connection lost\nAuger couldn't reconnect to the server. Check your connection, then try again to continue where you left off.";
+const CONNECTION_LOST = "Connection lost\nTalka couldn't reconnect to the server. Check your connection, then try again to continue where you left off.";
 
 const INTRO = { kind: "intro" as const, startSeconds: 20, endSeconds: 60 };
 const RECAP = { kind: "recap" as const, startSeconds: 0, endSeconds: 15 };
@@ -4129,7 +4129,7 @@ test("a start failure shows its problem type's line, or Apple's HTTP status line
         await show(page, { phase: "error", title: "The Movie", error: { kind: "server", reason: { status: 503 } }, retryable: true });
         assert.equal(await text(page, ".player-error-text"), "The server returned HTTP 503.");
         await show(page, { phase: "error", title: "The Movie", error: { kind: "server", reason: { update: true } }, retryable: true });
-        assert.equal(await text(page, ".player-error-text"), "Update Auger to keep using this server.");
+        assert.equal(await text(page, ".player-error-text"), "Update Talka to keep using this server.");
         await show(page, { phase: "error", title: "The Movie", error: { kind: "network", noResponse: true }, retryable: true });
         assert.equal(await text(page, ".player-error-text"), "The server didn't respond in time.");
     } finally {
@@ -4171,7 +4171,7 @@ test("a retryable start failure focuses Retry, moves to Back, and only Retry sta
     const { page, logs } = await open();
     try {
         await show(page, { phase: "error", title: "The Movie", error: { kind: "server" }, retryable: true });
-        assert.equal(await text(page, ".player-error-text"), "Auger couldn’t start this video. Try again, or go back and choose it again.");
+        assert.equal(await text(page, ".player-error-text"), "Talka couldn’t start this video. Try again, or go back and choose it again.");
         assert.equal(await page.getByRole("button", { name: "Retry", exact: true }).isVisible(), true);
         assert.equal(await page.getByRole("button", { name: "Go Back", exact: true }).isVisible(), true);
         assert.equal(await focused(page), "settings-retry");

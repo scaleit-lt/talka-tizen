@@ -81,6 +81,15 @@ function imageAssets(images: readonly OverlayImage[]): ReadonlyMap<string, Overl
     return assets;
 }
 
+/** Fork: what `PresentationSettings` keeps on the TV of the last badge answers. */
+interface KeptOverlays {
+    readonly server: boolean;
+    readonly profile: boolean | undefined;
+    readonly defaults: string | undefined;
+    readonly document: unknown;
+    readonly images: readonly (readonly [string, OverlayImageAsset])[];
+}
+
 type Settled<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
 const settle = <T>(work: Promise<T>): Promise<Settled<T>> => work.then(value => ({ ok: true, value }), () => ({ ok: false }));
 
@@ -116,6 +125,32 @@ export class PresentationSettings {
             const size = storage?.getItem(`${storageKey}:cards`);
             this.scale = size === "0.86" ? 0.86 : size === "1.2" ? 1.2 : 1;
         } catch { /* Optional storage cannot prevent Home from loading. */ }
+        this.restoreOverlays();
+    }
+
+    /**
+     * Fork: the badge answers confirmed last time on this TV, so the first Home shows the right badges and an answer that repeats them draws
+     * nothing again. Anything unreadable leaves the registry defaults, as before any answer.
+     */
+    private restoreOverlays(): void {
+        try {
+            const kept: unknown = JSON.parse(this.storage?.getItem(`${this.storageKey}:badges`) ?? "null");
+            if (typeof kept !== "object" || kept === null) return;
+            const { server, profile, defaults, document, images } = kept as Partial<Record<keyof KeptOverlays, unknown>>;
+            if (typeof server !== "boolean" || !Array.isArray(images)) return;
+            const assets = new Map((images as KeptOverlays["images"]).filter(([ref, asset]) => typeof ref === "string" && typeof asset.url === "string" && asset.aspect > 0));
+            const prefs = { ...parseOverlayPrefs(document ?? (typeof defaults === "string" ? defaults : undefined)), images: assets };
+            this.serverEnabled = server;
+            this.profileEnabled = typeof profile === "boolean" ? profile : undefined;
+            this.adminDefaults = typeof defaults === "string" ? defaults : undefined;
+            this.images = assets;
+            this.prefs = prefs;
+        } catch { /* The registry defaults stay until the reads answer. */ }
+    }
+
+    private keepOverlays(document: unknown): void {
+        const kept: KeptOverlays = { server: this.serverEnabled, profile: this.profileEnabled, defaults: this.adminDefaults, document, images: [...this.images] };
+        try { this.storage?.setItem(`${this.storageKey}:badges`, JSON.stringify(kept)); } catch { /* The next visit starts from the defaults. */ }
     }
 
     /** Whether a title's logo may replace its text title: on unless the last confirmed answer is off. */
@@ -192,6 +227,7 @@ export class PresentationSettings {
         const prefs = { ...(choice === undefined ? this.prefs : parseOverlayPrefs(choice.document ?? this.adminDefaults)), images: this.images };
         if (prefsKey(prefs) !== prefsKey(this.prefs)) this.prefs = prefs;
         this.overlaysHydrated = config.ok && profile.ok && profile.value !== "unsupported";
+        if (config.ok && choice !== undefined) this.keepOverlays(choice.document);
         if (before !== this.cardOverlays) this.changed();
     }
 

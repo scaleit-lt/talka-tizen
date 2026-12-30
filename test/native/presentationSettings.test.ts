@@ -257,3 +257,26 @@ test("poster badges carry overlay-config's usable images, and a new image list r
     assert.equal(presentation.cardOverlays?.images?.size, 0);
     assert.equal(changes, before + 1, "a deleted image redraws the cards");
 });
+
+test("Home opens with the badges confirmed last time, and an answer that repeats them redraws nothing", async () => {
+    const h = await setup();
+    h.settings.overlayConfig = { enabled: false };
+    const document = { version: 2, preset: "minimal", order: [], items: {} };
+    h.settings.profile().set(OVERLAYS, document);
+    h.settings.profile().set(OVERLAYS_ENABLED, true);
+    const first = await loaded(h);
+    assert.equal(badges(first), "minimal");
+    let changes = 0;
+    const relaunch = new PresentationSettings(h.core.session, () => { changes++; }, h.storage, KEY);
+    assert.equal(badges(relaunch), "minimal", "before any read");
+    relaunch.ensure();
+    await settle();
+    assert.equal(changes, 0);
+    h.settings.profile().set(OVERLAYS_ENABLED, false);
+    relaunch.reload();
+    await settle();
+    assert.deepEqual([badges(relaunch), changes], ["off", 1], "a new answer still wins");
+    assert.equal(badges(new PresentationSettings(h.core.session, () => undefined, h.storage, KEY)), "off");
+    h.storage.setItem(`${KEY}:badges`, '{"server":true,"images":[null]}');
+    assert.notEqual(badges(new PresentationSettings(h.core.session, () => undefined, h.storage, KEY)), "off", "an unreadable copy leaves the defaults");
+});

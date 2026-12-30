@@ -230,7 +230,7 @@ export function mountAccounts(root: HTMLElement, core: SessionCoreDeps, current:
         overflow = [overflowColumn(rail, "accounts-column-rail", previousRail), overflowColumn(pane, "accounts-column-pane", previousPane)];
         for (const column of previousColumns) column.disconnect();
         const columns = el("div", "accounts-columns"); columns.append(...overflow.map(column => column.element));
-        const mark = el("img", "accounts-wordmark"); mark.src = "img/auger-wordmark.png"; mark.alt = "Auger";
+        const mark = el("img", "accounts-wordmark"); mark.src = "img/auger-wordmark.png"; mark.alt = "Talka";
         host.show({ name: "change-account", content: [backdrop.element, scrim, mark, el("h1", "accounts-title", translate("accounts.headline")), el("p", "signin-text", translate("accounts.body")), columns],
             zones: [{ id: "servers", layout: "column", right: "accounts", items: serverItems }, { id: "accounts", layout: "column", left: "servers", items: accounts }],
             focus: accounts.length === 0 ? { zone: "servers", key: "add-server" } : { zone: "accounts", key: accounts.find(row => row.key === current?.accounts.localAccountId)?.key ?? accounts[0]!.key },

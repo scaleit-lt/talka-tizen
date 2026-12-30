@@ -167,6 +167,8 @@ test("the package allows generated artwork and its own player without relaxing s
     assert.deepEqual(directives, {
         "default-src": ["*"],
         "script-src": ["'self'"],
+        // Fork: for heroArt.ts's own bundled worker, on a TV that refuses a worker from a packaged file.
+        "worker-src": ["'self'", "blob:"],
         "style-src": ["'self'"],
         "img-src": ["*", "data:"],
         "object-src": ["'self'"],

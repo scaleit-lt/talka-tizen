@@ -280,7 +280,8 @@ journey("Home keeps one tint wash while its backdrop changes, and a new tint fad
     await tv.page.keyboard.press("ArrowRight");
     await tv.jump(150);
     await tv.eventually(async () => await tv.page.locator(".skyline-marquee-art.skyline-outgoing").count() === 1, "the next backdrop is swapping in");
-    assert.equal(await tv.page.locator(".skyline-wash canvas").count(), 2, "the new wash fades in over the old one");
+    assert.equal(await tv.page.locator(".skyline-wash canvas").count(), 1, "the new wash blends in on the one canvas");
+    assert.equal(await bitmap(), before, "from the old colours");
     // The fading layer's opacity makes it a stacking context, so it must sit at the art's own depth or the shared scrim would fall under it until the fade ends.
     assert.deepEqual(await tv.page.locator(".skyline-marquee-art.skyline-art-enter").evaluate(node => { const style = getComputedStyle(node); return [style.position, style.zIndex]; }), ["absolute", "-2"]);
     // TVRootHeroBackdrop: the art swaps in 0.24 s (SiloTheme.Skyline.marqueeCrossfadeDuration) and the wash behind it blends over
@@ -289,15 +290,16 @@ journey("Home keeps one tint wash while its backdrop changes, and a new tint fad
     await tv.page.emulateMedia({ reducedMotion: "no-preference" });
     const duration = (selector: string): Promise<string> => tv.page.locator(selector).evaluate(node => getComputedStyle(node).animationDuration);
     assert.equal(await duration(".skyline-marquee-art.skyline-art-enter"), "0.24s", "the art keeps its 0.24 s swap");
-    assert.equal(await duration(".skyline-wash canvas:last-child"), "0.7s", "the wash blends over 0.7 s");
     await tv.jump(300);
     assert.equal(await tv.page.locator(".skyline-marquee-art.skyline-outgoing").count(), 0, "the old art is gone after its 0.24 s");
-    assert.equal(await tv.page.locator(".skyline-wash canvas").count(), 2, "the old wash stays until the 0.7 s blend has finished");
+    const blending = await bitmap();
+    assert.notEqual(blending, before, "the wash is on its way");
     await tv.jump(700);
     assert.equal(await tv.page.locator(".skyline-wash[data-first]").count(), 1, "the same wash element stays");
     assert.equal(await tv.page.locator(".skyline-wash").count(), 1);
-    assert.equal(await tv.page.locator(".skyline-wash canvas").count(), 1, "the old bitmap goes once the new one is opaque");
-    assert.notEqual(await bitmap(), before, "its colours changed with the backdrop");
+    assert.equal(await tv.page.locator(".skyline-wash canvas").count(), 1, "still one canvas");
+    const settled = await bitmap();
+    assert.ok(settled !== before && settled !== blending, "its colours changed with the backdrop, over longer than the art's swap");
 }, catalog => {
     const featured = catalog.households.get("p-owner")?.sections.find(row => row.id === "hero/opaque");
     assert.ok(featured);
@@ -311,6 +313,8 @@ journey("a backdrop that loads late does not recolour the wash of the one shown 
     await tv.page.keyboard.press("ArrowRight");
     await tv.jump(700);
     await tv.eventually(async () => await tv.page.locator(".skyline-marquee-art:not(.skyline-outgoing) .skyline-art-frame").getAttribute("data-art") === "loaded", "the second backdrop is shown");
+    // The wash is one canvas, so its blend from the first backdrop's colours has to end before it can be compared.
+    await tv.jump(700);
     const shown = await bitmap();
     heldFirstBackdrop?.release();
     await tv.jump(700);
@@ -1689,6 +1693,24 @@ journey("Home poster badges show the registry defaults while their reads are pen
     await tv.eventually(async () => JSON.stringify(await corners(tv, POSTER)) === "{}", "administrator off");
 }, catalog => enrichHome(catalog, badgeFields), (settings, tv) => { settings.overlayConfig = { enabled: false }; heldBadges = tv.fake.hold("/settings/overlay-config", true); });
 let heldBadges: { release(): void } | undefined;
+
+journey("Home opens again with last time's rows and badges, and answers that repeat them leave every card in place", async tv => {
+    await tv.eventually(async () => tv.pendingReplies === 0, "first visit answered");
+    const shown = (): Promise<{ poster: string; saved: string }> => tv.page.evaluate(selector => ({
+        poster: document.querySelector(`${selector} .card-overlays`)?.textContent ?? "", saved: document.querySelector('[data-section="resume/opaque"] [data-focus="movie:m0001"] .card-overlays')?.textContent ?? "",
+    }), POSTER);
+    await tv.eventually(async () => (await shown()).poster === "IMDb 8.5", "the administrator's badge");
+    const before = await shown();
+    const reads = tv.fake.requests.length;
+    await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
+    const first = await tv.page.evaluate(() => { const cards = [...document.querySelectorAll('[data-view="home"] .browse-card')]; (window as unknown as { keptCards: Element[] }).keptCards = cards; return cards.length; });
+    assert.ok(first > 0, "the rows are there in the mount's own turn");
+    assert.deepEqual(await shown(), before, "with their badges");
+    await tv.eventually(async () => tv.pendingReplies === 0 && tv.fake.requests.slice(reads).some(request => request.path.startsWith("/home/sections")) && tv.fake.requests.slice(reads).some(request => request.path.startsWith("/settings/overlay-config")), "second visit answered");
+    await afterPaint(tv);
+    assert.equal(await tv.page.evaluate(() => { const now = [...document.querySelectorAll('[data-view="home"] .browse-card')], kept = (window as unknown as { keptCards: Element[] }).keptCards; return now.length === kept.length && now.every((card, index) => card === kept[index]); }), true, "no card was built twice");
+    assert.ok(tv.fake.requests.slice(reads).some(request => request.path.startsWith("/catalog/items/movie%3Am0001") || request.path.startsWith("/catalog/items/movie:m0001")), "Continue Watching's saved files are still read again");
+}, catalog => enrichHome(catalog, badgeFields), settings => { settings.overlayConfig = { enabled: true, defaults: baseline }; });
 
 journey("Home reads the rested card once and sends nothing while focus is still moving", async (tv, catalog) => {
     const continuing = ["episode:s1e12", "movie:m0001"];

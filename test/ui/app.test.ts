@@ -3523,7 +3523,7 @@ appTest("cold startup shows the Auger startup splash while migrating saved accou
 
     // Back during the startup splash opens the Exit dialog above the splash and returns focus on Cancel.
     await tv.remote(10009);
-    const exitDialog = tv.page.getByRole("dialog", { name: "Exit Auger?" });
+    const exitDialog = tv.page.getByRole("dialog", { name: "Exit Talka?" });
     await exitDialog.waitFor({ state: "visible" });
     const stacking = await tv.page.evaluate(() => {
         const dialog = document.querySelector<HTMLElement>(".app-exit")!;

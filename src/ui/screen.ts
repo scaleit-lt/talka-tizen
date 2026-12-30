@@ -43,7 +43,7 @@ export interface Screen {
 function augerWordmark(): HTMLElement {
     const wordmark = el("img", "signin-wordmark");
     wordmark.src = "img/auger-wordmark.png";
-    wordmark.alt = "Auger";
+    wordmark.alt = "Talka";
     return wordmark;
 }
 

@@ -1,0 +1,26 @@
+# Talka for Samsung TV
+
+A modified copy of [Auger](https://github.com/threadalus/Auger-Tizen) v1.23.0 (AGPL-3.0-or-later, with Auger's PLATFORM-EXCEPTION.md), modified
+from December 2026 on. It is not made or supported by the Auger project. If you give the app to someone else, give them this source too.
+
+The name and logo are Talka's own (`assets/brand/render.mjs` draws them). Some technical names stay as they were:
+
+- The app's ID on the TV (`AugerTv001.Auger`). A new ID would be a second app on the TV with its own sign-in. For the same reason it cannot sit
+  beside Auger: installing one replaces the other.
+- What the app calls itself to Silo (`X-Silo-Client: Auger`), stored keys, file names and code names. That also keeps merges from Auger simple.
+
+Problem reports are off (`problemReports` in `src/platform.ts`): Auger's go to its developer as public issues, and this is not their app.
+The branch `smooth-home` holds only the fixes, without the name.
+
+What is different, all with Performance Mode off and the look unchanged:
+
+- Home's backdrop is read, cropped, faded and sampled for its colours in a worker (`src/heroArtWorker.ts`), not while the remote is being answered.
+- The page colours blend on one small canvas (`HeroWash` in `src/ui/heroBackdrop.ts`) instead of two full-screen pictures.
+- Continue Watching no longer draws full-size backdrops on small cards.
+- A focused Settings row changes colour but no longer grows by 1.2%, which fixed the row stretching over its neighbours on a QE65QN95C.
+- Moving between Home's rows scrolls once and slides the rows there on their own layers (`glide` in `src/ui/skylineScroll.ts`), so work on the page cannot hold a frame up.
+- The page colours reach the screen as finished bitmaps, so a colour change no longer repaints the whole page.
+- A focused card's ring, shadow and caption glow appear at once instead of fading over 0.12 s. The card still grows smoothly.
+- Home is built once when a profile is opened. The badge settings, and the badges of Continue Watching, are kept on the TV from the last visit
+  (`presentationSettings.ts`, `homeEnrichment.ts`); a new answer changes the badges on the cards already there (`refreshCardBadges`), and rows
+  that come back the same from the server are left alone.

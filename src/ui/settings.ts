@@ -113,7 +113,7 @@ function meter(value: number, minimum: number): HTMLElement {
     return track;
 }
 
-export function mountSettings(root: HTMLElement, session: NativeSession, close: (hiddenChanged: boolean, titleArt?: boolean, rowsChanged?: boolean) => void, launch?: ProfileLaunch, actions?: SettingsActions, accounts?: (back: () => void) => void, spoilers?: EpisodeSpoilerPreferences, experimental?: ExperimentalFeatures, themeMusic?: ThemeMusicPreferences, appLanguage?: AppLanguagePreferences, diagnostics?: DiagnosticsCollector, sendDiagnostics?: (collector: DiagnosticsCollector, signal: AbortSignal, category?: DiagnosticsCategory) => Promise<DiagnosticsSendResult>): SettingsScreen {
+export function mountSettings(root: HTMLElement, session: NativeSession, close: (hiddenChanged: boolean, titleArt?: boolean, rowsChanged?: boolean) => void, launch?: ProfileLaunch, actions?: SettingsActions, accounts?: (back: () => void) => void, spoilers?: EpisodeSpoilerPreferences, experimental?: ExperimentalFeatures, themeMusic?: ThemeMusicPreferences, appLanguage?: AppLanguagePreferences, diagnostics?: DiagnosticsCollector, sendDiagnostics?: ((collector: DiagnosticsCollector, signal: AbortSignal, category?: DiagnosticsCategory) => Promise<DiagnosticsSendResult>) | null): SettingsScreen {
     const container = el("section", "browse settings");
     container.setAttribute("aria-label", translate("settings.title"));
     root.appendChild(container);
@@ -946,7 +946,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             captions.set("acknowledgements", translate("settings.overview.acknowledgementsSubtitle"));
             disclosure.id = "automatic-reports-disclosure";
             autoToggle.element.setAttribute("aria-describedby", disclosure.id);
-            const clear = actionButton("clear-diagnostics", "Clear Session Log", () => { diagnosticsCollector.clear(); diagnosticsStatus = { kind: "ok", text: "Session log cleared." }; render({ zone: "settings-rows", key: "send-diagnostics" }); });
+            const clear = actionButton("clear-diagnostics", "Clear Session Log", () => { diagnosticsCollector.clear(); diagnosticsStatus = { kind: "ok", text: "Session log cleared." }; render({ zone: "settings-rows", key: sendDiagnostics === null ? "clear-diagnostics" : "send-diagnostics" }); });
             clear.element.classList.add("settings-server-action");
             clear.element.prepend(navigationIcon("reset"));
             const platform = actions?.livePlatform;
@@ -959,17 +959,23 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                     closeLiveTest = undefined;
                     container.hidden = false;
                     host.listen();
-                    render({ zone: "settings-rows", key: "send-diagnostics" });
+                    render({ zone: "settings-rows", key: sendDiagnostics === null ? "clear-diagnostics" : "send-diagnostics" });
                 });
             };
-            rows.push({ ...send, play }, share, autoToggle, clear);
-            body.append(
-                send.element,
-                share.element,
-                autoToggle.element,
-                disclosure,
-                clear.element,
-            );
+            // Talka: null means there is nobody to send a report to, so only the session log on this TV is offered.
+            if (sendDiagnostics === null) {
+                rows.push({ ...clear, play });
+                body.append(clear.element);
+            } else {
+                rows.push({ ...send, play }, share, autoToggle, clear);
+                body.append(
+                    send.element,
+                    share.element,
+                    autoToggle.element,
+                    disclosure,
+                    clear.element,
+                );
+            }
             if (diagnosticsStatus !== undefined) {
                 const note = el("p", diagnosticsStatus.kind === "error" ? "browse-text browse-error settings-warning" : "settings-value", diagnosticsStatus.text);
                 note.setAttribute("role", diagnosticsStatus.kind === "error" ? "alert" : "status");
@@ -987,7 +993,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             body.append(
                 el("h3", "settings-section-header", "DEVICE"),
                 info("TV", deviceText),
-                info("Auger Version", snapshot.device.appVersion),
+                info("Talka Version", snapshot.device.appVersion),
                 ...(snapshot.device.serverVersion === undefined ? [] : [info("Silo Server", snapshot.device.serverVersion)]),
                 ...(snapshot.device.hdrSupported === undefined ? [] : [info("HDR Support", snapshot.device.hdrSupported ? "Yes" : "No")]),
                 ...(snapshot.device.memory === undefined ? [] : [info("JS Heap", snapshot.device.memory)]),

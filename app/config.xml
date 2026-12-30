@@ -3,10 +3,10 @@
     <tizen:application id="AugerTv001.Auger" package="AugerTv001" required_version="4.0"/>
     <icon src="icon.png"/>
     <content src="index.html"/>
-    <name>Auger</name>
+    <name>Talka</name>
     <access origin="*" subdomains="true"/>
     <tizen:allow-navigation>*</tizen:allow-navigation>
-    <tizen:content-security-policy>default-src *; script-src 'self'; style-src 'self'; img-src * data:; object-src 'self';</tizen:content-security-policy>
+    <tizen:content-security-policy>default-src *; script-src 'self'; worker-src 'self' blob:; style-src 'self'; img-src * data:; object-src 'self';</tizen:content-security-policy>
     <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
     <tizen:privilege name="http://tizen.org/privilege/internet"/>
     <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>

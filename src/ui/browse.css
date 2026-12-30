@@ -31,22 +31,13 @@
 /* Platform-wide font rules must not replace the packaged face or the component's inherited weight. */
 .skyline-home * { font-family: inherit; font-weight: inherit; }
 
-/* TVSettingsComponents.swift, silo-apple 39fedb94. Only the focus scale animates. */
-@property --settings-row-focus-scale { syntax: "<number>"; inherits: false; initial-value: 1; }
-:is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option) {
-    transform: scale(var(--settings-row-focus-scale));
-    transition: --settings-row-focus-scale 120ms ease-out;
-}
-:is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option):focus {
-    --settings-row-focus-scale: 1.012;
-    transform: scale(var(--settings-row-focus-scale));
-}
+/* Fork: a focused row changes colour only. Apple grows it by 1.2%, which upstream drew by animating a registered custom property
+   inside `scale()`. On a QE65QN95C (Tizen 8.0) that left the focused row stretched to several times its height, over its neighbours. */
+/* scale(1), never animated, because rows place their posters against the box a transform makes. */
+:is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option) { transform: scale(1); }
 :is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option)[data-pressed] {
     transform: scale(.98);
     transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-    :is(.settings-categories .browse-button, .settings-pane .browse-button, .acknowledgements-actions .browse-button, .accounts-settings > button, .watch-party-options .watch-party-option) { transition: none; }
 }
 
 .browse.settings, .browse[data-view="settings:not-interested"] {
@@ -1083,7 +1074,6 @@ html[data-performance-mode] .browse.settings, html[data-performance-mode] .brows
 /* Always a stacking context at the art's depth: the fade's opacity would otherwise make it one above the shared top scrim until the animation ends. */
 .skyline-marquee-art { position: absolute; z-index: -2; }
 .skyline-art-enter { animation: skyline-appear 240ms ease-in-out; }
-.skyline-wash-enter { animation: skyline-appear 700ms ease-in-out; }
 .skyline-art-leave { animation: skyline-leave 240ms ease-in-out forwards; }
 .skyline-backdrop, .skyline-scrim { position: fixed; top: 0; left: 0; width: 1920px; height: 1080px; z-index: -2; }
 .skyline-backdrop { object-fit: cover; }
@@ -1158,6 +1148,8 @@ svg.library-empty-icon { width: auto; }
    (rowBandPreviewSpacing). */
 .skyline-home .skyline-content { top: 596px; height: 484px; left: 0; width: 1920px; padding-inline-start: 80px; padding-bottom: 464px; }
 .skyline-home .home-section + .home-section { margin-top: 10px; }
+/* Fork: each row keeps its layer, so a move between rows is the compositor's alone (skylineScroll.ts `glide`). */
+.skyline-home .skyline-content > .home-section { will-change: transform; }
 .skyline-home .skyline-marquee { top: 256px; }
 .skyline-home .home-section .browse-row { margin-inline-start: -80px; padding-inline-start: 80px; --reveal-end: 80px; }
 /* The layer is the artwork's own box: the wash and the top scrim are shared, so it is not a full-screen layer. */
@@ -1256,10 +1248,10 @@ svg.library-empty-icon { width: auto; }
 .skyline-library .skyline-content:has(.library-media-shelf) { left: 72px; width: 1776px; padding-left: 16px; padding-right: 16px; }
 .library-media-shelf .browse-row { margin-inline-start: -16px; padding: 32px 24px; }
 .library-media-shelf .browse-card:focus { transform: none; border-color: transparent; box-shadow: none; }
-.library-media-shelf .browse-art { transition: transform var(--silo-fast) ease-out, box-shadow var(--silo-fast) ease-out; }
+.library-media-shelf .browse-art { transition: transform var(--silo-fast) ease-out; }
 .library-media-shelf .browse-card-title { font-weight: 500; color: rgba(237,237,237,.45); }
 .library-media-shelf .browse-card-subtitle { font-weight: 400; color: rgba(237,237,237,.32); }
-.library-media-shelf .browse-card-title, .library-media-shelf .browse-card-subtitle { transition: color var(--silo-fast) ease-out, transform var(--silo-fast) ease-out, text-shadow var(--silo-fast) ease-out; }
+.library-media-shelf .browse-card-title, .library-media-shelf .browse-card-subtitle { transition: transform var(--silo-fast) ease-out; }
 /* Watched tick on every card (Apple MediaCard/EpisodeThumbCard): 40px #EDEDED disc, check drawn in CSS. */
 .browse-watched { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%; background: #ededed; box-shadow: 0 0 4px rgba(0,0,0,.3); }
 .browse-watched::after { content: ""; position: absolute; left: 14px; top: 8px; width: 9px; height: 18px; border: solid #000; border-width: 0 4px 4px 0; transform: rotate(45deg); }
@@ -1312,7 +1304,7 @@ svg.library-empty-icon { width: auto; }
 .home-section .browse-row { margin-inline-start: -40px; padding: 34px 40px 14px; }
 .home-section .browse-card { width: 176px; margin: 0; margin-inline-end: 40px; border: 0; border-radius: 0; transition: none; scroll-margin-top: 20px; }
 .home-section .browse-card:focus { transform: none; box-shadow: none; }
-.home-section .browse-art { width: 176px; height: 264px; border-radius: 12px; transition: transform var(--silo-fast) ease-out, box-shadow var(--silo-fast) ease-out; }
+.home-section .browse-art { width: 176px; height: 264px; border-radius: 12px; transition: transform var(--silo-fast) ease-out; }
 .home-section .browse-card.skyline-continue { width: 360px; }
 /* EpisodeThumbCard.swift:352-356 rests at radius 8, y 4; CSS blur is twice the SwiftUI radius. Explore all has only the shared lift (SectionExploreAllCard.swift:37). */
 .home-section .skyline-continue .browse-art { width: 360px; height: 200px; }
@@ -1321,7 +1313,7 @@ svg.library-empty-icon { width: auto; }
 .skyline-home .home-section .browse-art { height: calc(264px * var(--poster-scale, 1)); }
 .skyline-home .home-section .skyline-continue, .skyline-home .home-section .skyline-continue .browse-art { width: calc(360px * var(--poster-scale, 1)); }
 .skyline-home .home-section .skyline-continue .browse-art { height: calc(200px * var(--poster-scale, 1)); }
-.home-section .browse-card-title, .home-section .browse-card-subtitle { padding: 0; line-height: 1.2; transition: color var(--silo-fast) ease-out, text-shadow var(--silo-fast) ease-out, transform var(--silo-fast) ease-out; }
+.home-section .browse-card-title, .home-section .browse-card-subtitle { padding: 0; line-height: 1.2; transition: transform var(--silo-fast) ease-out; }
 /* TVMediaCardCaption frames the title at the artwork width (densePosterCardWidth 176 times the poster scale) and does not clip it. The subtitle is the clipped line. clientWidth floors that frame and scrollWidth ceils the ink, so a line Apple draws in full at about 152px is replaced by an ellipsis. The extra 2px is that floor plus that ceil. The negative margin keeps the card at the artwork width, and a longer line still truncates. */
 /* siloPosterTitle 24pt and siloPosterMetadata 20pt (Typography.swift:22, :25) times --silo-sf-cap-scale. Untracked Inter at
    that size keeps the Apple TV capture's 152px "The Dog Stars". */
@@ -1368,7 +1360,8 @@ html[data-performance-mode] .skyline-route-outgoing { display: none; }
 .browse-row[data-detail-section="related"] .browse-card-title { margin-top: 16px; padding-right: 0; padding-left: 0; font-size: calc(24px * var(--silo-sf-cap-scale)); font-weight: 500; line-height: 29px; text-align: center; }
 .browse-row[data-detail-section="related"] .browse-card-subtitle { padding-right: 0; padding-left: 0; font-size: calc(20px * var(--silo-sf-cap-scale)); font-weight: 400; line-height: 24px; text-align: center; }
 :is(.browse, .player-next-deck) .browse-card:focus { transform: none; border-color: transparent; box-shadow: none; }
-:is(.browse, .player-next-deck) .browse-card .browse-art { transition: transform var(--silo-fast) ease-out, box-shadow var(--silo-fast) ease-out, outline-color var(--silo-fast) ease-out; outline: 4px solid transparent; outline-offset: -2px; }
+/* Fork: only the lift is animated. The ring, shadow and caption glow switch with focus: fading them repainted both cards on every frame. */
+:is(.browse, .player-next-deck) .browse-card .browse-art { transition: transform var(--silo-fast) ease-out; outline: 4px solid transparent; outline-offset: -2px; }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) .browse-art { outline-color: rgba(255,255,255,.7); }
 /* Only the focused art gets its own layer; a layer on every card (150 on Home) cost a layer-tree update on each move. */
 :is(.browse, .player-next-deck) .browse-card:focus .browse-art { will-change: transform; }
@@ -1381,9 +1374,7 @@ html[data-performance-mode] .skyline-route-outgoing { display: none; }
 .player-next-deck.home-section .skyline-continue:not(.skyline-explore):focus .browse-art { box-shadow: 0 8px 36px rgba(0,0,0,.45), 0 10px 40px rgba(0,0,0,.5); }
 /* TVCardFocusStyle.swift:150-153: Select scales the lifted card by 0.97. Reduce Motion keeps it unscaled. */
 :is(.browse, .player-next-deck) .browse-card:focus[data-pressed] .browse-art { transform: scale(calc(var(--card-focus-scale) * .97)); }
-:is(.browse, .player-next-deck) .browse-card-title, :is(.browse, .player-next-deck) .browse-card-subtitle { transition: color var(--silo-fast) ease-out, transform var(--silo-fast) ease-out, text-shadow var(--silo-fast) ease-out; }
-/* Animating the caption glow forces layout on every frame during a Home row sweep. */
-.browse[data-view="home"] .home-section :is(.browse-card-title, .browse-card-subtitle) { transition-property: color, transform; }
+:is(.browse, .player-next-deck) .browse-card-title, :is(.browse, .player-next-deck) .browse-card-subtitle { transition: transform var(--silo-fast) ease-out; }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) .browse-card-title { color: #fff; }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) .browse-card-subtitle { color: rgba(255,255,255,.92); }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) :is(.browse-card-title, .browse-card-subtitle) { transform: translateY(max(0px, calc(var(--card-art-height) * .025 + 8px - var(--card-caption-gap)))); text-shadow: 0 0 8px rgba(255,255,255,.22), 0 0 3px rgba(255,255,255,.12); }
@@ -1599,6 +1590,10 @@ html[data-performance-mode] .skyline-title { text-shadow: none; }
 .hero-art-surface::before { content: ""; z-index: -1; background: #0e0f12; }
 /* Home draws the backing and the ThumbHash as one bitmap (heroPlaceholder), already under the art's fade. */
 .hero-art-baked::before { display: none; }
+/* Fork: the worker (heroArtWorker.ts) and heroPlaceholder(prepared) already carry both fades, so nothing here is masked while drawing. */
+.skyline-home .hero-art-prepared.skyline-art-frame { mask-image: none; }
+.hero-art-prepared canvas.skyline-backdrop { mask-image: none !important; }
+.hero-art-prepared img.skyline-backdrop { display: none !important; }
 .hero-art-thumbhash { z-index: -1; object-fit: cover; }
 .hero-art-missing { display: flex; align-items: center; justify-content: center; }
 /* The body-size (29pt) SF Symbol film is 34.8 x 25.8. */

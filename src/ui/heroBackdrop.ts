@@ -14,15 +14,16 @@ import { decodeThumbhash } from "./thumbhash.ts";
 import { el, onDecoded } from "./screen.ts";
 import { artworkMark } from "./defaultArtwork.ts";
 import { artworkBitmap, canReadArtwork } from "./artworkFetch.ts";
+import { heroArtAvailable, prepareHeroArt } from "./heroArt.ts";
+import { fadeTowardRows, fadeTowardText } from "./heroFade.ts";
+import { rgbaPixels, SAMPLE_EDGE, samplePalette, thumbSize, type RGB, type Tints } from "./heroPalette.ts";
 import { performanceMode } from "./performanceMode.ts";
 import type { Clock } from "../api/clock.ts";
 import { documentIsRightToLeft } from "../i18n/direction.ts";
 import type { HeroEnrichmentState } from "./homeEnrichment.ts";
 
-export interface RGB { readonly r: number; readonly g: number; readonly b: number }
-/** One colour for each screen corner, taken from the same quarter of the art. */
-export interface Corners { readonly topLeading: RGB; readonly topTrailing: RGB; readonly bottomTrailing: RGB; readonly bottomLeading: RGB }
-export interface Tints { readonly base: RGB; readonly accent: RGB; readonly shadow: RGB; readonly corners: Corners }
+export { hsv, sampleCorners, samplePalette } from "./heroPalette.ts";
+export type { Corners, RGB, Tints } from "./heroPalette.ts";
 export type CoverAspect = "poster" | "square";
 
 export interface HeroArtwork {
@@ -48,168 +49,6 @@ export function resolveHeroArtwork(input: HeroArtworkResolutionInput): HeroArtwo
     return input.enrichedBackdrop ?? input.sectionBackdrop ?? input.fallback;
 }
 
-const SAMPLE_EDGE = 24;
-const PALETTE_MAX_PIXEL = 64;
-const BASE_LUMINANCE = 0.22;
-const ACCENT_LUMINANCE = 0.22;
-const SHADOW_LUMINANCE = 0.07;
-const HUE_BINS = 12;
-
-const luminance = (p: RGB): number => 0.2126 * p.r + 0.7152 * p.g + 0.0722 * p.b;
-
-function mean(pixels: readonly RGB[]): RGB {
-    let r = 0, g = 0, b = 0;
-    for (const p of pixels) { r += p.r; g += p.g; b += p.b; }
-    return { r: r / pixels.length, g: g / pixels.length, b: b / pixels.length };
-}
-
-/** Dims bright samples and lifts very dark ones so the wash sits on black without overpowering the rows. */
-function normalize(p: RGB, target: number): RGB {
-    const value = luminance(p);
-    const scale = value <= 0.001 ? 0 : value > target ? target / value : Math.max(1, target / Math.max(value, 0.05));
-    return { r: Math.min(1, p.r * scale), g: Math.min(1, p.g * scale), b: Math.min(1, p.b * scale) };
-}
-
-/** Mean colour of the strongest hue bucket, each pixel weighted by (saturation x value)^2; none for grey art. */
-function dominantHue(pixels: readonly RGB[]): RGB | undefined {
-    const weights = new Array<number>(HUE_BINS).fill(0);
-    const sums = Array.from({ length: HUE_BINS }, () => ({ r: 0, g: 0, b: 0 }));
-    for (const p of pixels) {
-        const max = Math.max(p.r, p.g, p.b);
-        const chroma = max - Math.min(p.r, p.g, p.b);
-        if (!(max > 0.15 && chroma > 0)) continue;
-        const saturation = chroma / max;
-        if (!(saturation > 0.2)) continue;
-        let hue = max === p.r ? (p.g - p.b) / chroma : max === p.g ? (p.b - p.r) / chroma + 2 : (p.r - p.g) / chroma + 4;
-        hue = (hue / 6) % 1;
-        if (hue < 0) hue += 1;
-        const bin = Math.min(HUE_BINS - 1, Math.floor(hue * HUE_BINS));
-        const weight = (saturation * max) ** 2;
-        weights[bin] = (weights[bin] ?? 0) + weight;
-        const sum = sums[bin];
-        if (sum !== undefined) { sum.r += p.r * weight; sum.g += p.g * weight; sum.b += p.b * weight; }
-    }
-    let best = 0;
-    for (let bin = 1; bin < HUE_BINS; bin++) if ((weights[bin] ?? 0) > (weights[best] ?? 0)) best = bin;
-    const weight = weights[best] ?? 0;
-    const sum = sums[best];
-    if (sum === undefined || weight < pixels.length * 0.01) return undefined;
-    return { r: sum.r / weight, g: sum.g / weight, b: sum.b / weight };
-}
-
-/** `HeroBackdropPalette.RGB.hsv`: hue in 0..<1, and saturation and value in 0...1. */
-export function hsv(p: RGB): { readonly hue: number; readonly saturation: number; readonly value: number } {
-    const value = Math.max(p.r, p.g, p.b);
-    const chroma = value - Math.min(p.r, p.g, p.b);
-    if (!(chroma > 0)) return { hue: 0, saturation: 0, value };
-    let hue = value === p.r ? (p.g - p.b) / chroma : value === p.g ? (p.b - p.r) / chroma + 2 : (p.r - p.g) / chroma + 4;
-    hue = (hue / 6) % 1;
-    if (hue < 0) hue += 1;
-    return { hue, saturation: chroma / value, value };
-}
-
-/** `HeroBackdropPalette.RGB.init(hue:saturation:value:)`. */
-function fromHsv(hue: number, saturation: number, value: number): RGB {
-    const sector = (hue * 6) % 6;
-    const chroma = value * saturation;
-    const x = chroma * (1 - Math.abs((sector % 2) - 1));
-    const [r, g, b] = ([[chroma, x, 0], [x, chroma, 0], [0, chroma, x], [0, x, chroma], [x, 0, chroma]] as const)[Math.trunc(sector)] ?? [chroma, 0, x];
-    const offset = value - chroma;
-    return { r: r + offset, g: g + offset, b: b + offset };
-}
-
-/** Brightest a corner may be (HSV value); the top-leading corner sits behind the marquee's title, so it stays darkest. */
-const TOP_LEADING_VALUE_CEILING = 0.2;
-const CORNER_VALUE_CEILING = 0.4;
-/** A corner with any real colour is pushed to at least this saturation, so it reads as a colour on the dark page. */
-const CORNER_MINIMUM_SATURATION = 0.6;
-/** Below this saturation (or `NEUTRAL_VALUE`) a pixel counts as neutral. */
-const NEUTRAL_SATURATION = 0.18;
-const NEUTRAL_VALUE = 0.12;
-const NEUTRAL_BUCKET = -1;
-
-/** Distance in degrees around the hue circle. */
-function hueDistance(a: number, b: number): number {
-    const difference = Math.abs(a - b) % 1;
-    return Math.min(difference, 1 - difference) * 360;
-}
-
-/**
- * `HeroBackdropPalette.cornerPick`: the quarter's most telling colour. Pixels fall into twelve hue buckets plus a neutral one, and each bucket's
- * mean is scored on how much of the quarter it covers and how saturated it is, so a modest patch of real colour wins over a larger grey area.
- * `hue` is undefined when the pick is neutral, and an all-white quarter gives black.
- */
-function cornerPick(pixels: readonly RGB[], avoided: number | undefined): { readonly color: RGB; readonly hue: number | undefined } {
-    const buckets = new Map<number, RGB[]>();
-    for (const pixel of pixels) {
-        const { hue, saturation, value } = hsv(pixel);
-        // Near-white is usually a blown-out sky or a backdrop's plain field, not a colour the art is about.
-        if (value > 0.97 && saturation < 0.05) continue;
-        const key = saturation > NEUTRAL_SATURATION && value > NEUTRAL_VALUE ? Math.min(HUE_BINS - 1, Math.floor(hue * HUE_BINS)) : NEUTRAL_BUCKET;
-        const members = buckets.get(key);
-        if (members === undefined) buckets.set(key, [pixel]); else members.push(pixel);
-    }
-    let total = 0;
-    for (const members of buckets.values()) total += members.length;
-    let best: { score: number; color: RGB; hue: number | undefined } = { score: Number.NEGATIVE_INFINITY, color: { r: 0, g: 0, b: 0 }, hue: undefined };
-    for (const [key, members] of buckets) {
-        const color = mean(members);
-        const { hue, saturation } = hsv(color);
-        let score = 100 * Math.sqrt(members.length / total) + (saturation >= 0.5 ? 120 : 240 * saturation);
-        if (key === NEUTRAL_BUCKET) score -= 40;
-        else {
-            // Darkened yellow-greens and greens turn olive and sickly.
-            if (hue >= 0.22 && hue <= 0.4) score -= 60;
-            if (avoided !== undefined && hueDistance(hue, avoided) < 15) score -= 30;
-        }
-        if (score > best.score) best = { score, color, hue: key === NEUTRAL_BUCKET ? undefined : hue };
-    }
-    return best;
-}
-
-/** `HeroBackdropPalette.cornerTint`: caps brightness and lifts saturation so a corner is a deep colour that rows and text stay legible over. */
-function cornerTint(color: RGB, valueCeiling: number): RGB {
-    const { hue, saturation, value } = hsv(color);
-    return fromHsv(hue, saturation > NEUTRAL_SATURATION ? Math.max(saturation, CORNER_MINIMUM_SATURATION) : saturation, Math.min(value, valueCeiling));
-}
-
-/**
- * `HeroBackdropPalette.sampleCorners`: one colour per corner, each from that quarter of a `width` x `height` row-major bitmap with row 0 at
- * the top. The top-trailing and bottom-leading corners avoid the top-leading hue, and the bottom-trailing corner the bottom-leading one, so
- * neighbours differ when the art allows it. Undefined when the bitmap cannot be split into quarters.
- */
-export function sampleCorners(pixels: readonly RGB[], width: number, height: number): Corners | undefined {
-    if (width < 2 || height < 2 || pixels.length !== width * height) return undefined;
-    const midX = Math.floor(width / 2), midY = Math.floor(height / 2);
-    const quarter = (left: number, right: number, top: number, bottom: number): RGB[] => {
-        const picked: RGB[] = [];
-        for (let row = top; row < bottom; row++) for (let column = left; column < right; column++) picked.push(pixels[row * width + column] ?? { r: 0, g: 0, b: 0 });
-        return picked;
-    };
-    const topLeading = cornerPick(quarter(0, midX, 0, midY), undefined);
-    const topTrailing = cornerPick(quarter(midX, width, 0, midY), topLeading.hue);
-    const bottomLeading = cornerPick(quarter(0, midX, midY, height), topLeading.hue);
-    const bottomTrailing = cornerPick(quarter(midX, width, midY, height), bottomLeading.hue);
-    return {
-        topLeading: cornerTint(topLeading.color, TOP_LEADING_VALUE_CEILING),
-        topTrailing: cornerTint(topTrailing.color, CORNER_VALUE_CEILING),
-        bottomTrailing: cornerTint(bottomTrailing.color, CORNER_VALUE_CEILING),
-        bottomLeading: cornerTint(bottomLeading.color, CORNER_VALUE_CEILING),
-    };
-}
-
-/** HeroBackdropPalette.sample: base (mean), accent (strongest hue) and shadow (darkest quarter) tints, and the four corners of a `width` x `height` bitmap. */
-export function samplePalette(pixels: readonly RGB[], width: number, height: number): Tints | undefined {
-    if (pixels.length === 0) return undefined;
-    const corners = sampleCorners(pixels, width, height);
-    if (corners === undefined) return undefined;
-    const base = normalize(mean(pixels), BASE_LUMINANCE);
-    const darkest = [...pixels].sort((a, b) => luminance(a) - luminance(b)).slice(0, Math.max(1, Math.floor(pixels.length / 4)));
-    const shadow = normalize(mean(darkest), SHADOW_LUMINANCE);
-    const hue = dominantHue(pixels);
-    return { base, accent: hue === undefined ? base : normalize(hue, ACCENT_LUMINANCE), shadow, corners };
-}
-
 export function cssColor(p: RGB, alpha = 1): string {
     const byte = (value: number): number => Math.round(Math.min(1, Math.max(0, value)) * 255);
     return `rgba(${byte(p.r)},${byte(p.g)},${byte(p.b)},${alpha})`;
@@ -220,12 +59,6 @@ export function backdropFrame(viewportWidth: number): { left: number; top: numbe
     const width = Math.round(viewportWidth * 0.64 * 10) / 10;
     const height = Math.round(viewportWidth * 9 / 16 * 0.7 * 10) / 10;
     return { left: Math.round((viewportWidth - width) * 10) / 10, top: 0, width, height };
-}
-
-function rgbaPixels(data: ArrayLike<number>): RGB[] {
-    const pixels: RGB[] = [];
-    for (let index = 0; index + 2 < data.length; index += 4) pixels.push({ r: (data[index] ?? 0) / 255, g: (data[index + 1] ?? 0) / 255, b: (data[index + 2] ?? 0) / 255 });
-    return pixels;
 }
 
 /** The 24 x 24 palette of an already 64 px decode; undefined when the canvas is tainted. */
@@ -241,12 +74,6 @@ function sampleThumb(thumb: CanvasImageSource): Tints | undefined {
     } catch {
         return undefined;
     }
-}
-
-/** The 64 px decode size Apple samples a backdrop at. */
-function thumbSize(width: number, height: number): { width: number; height: number } {
-    const scale = Math.min(1, PALETTE_MAX_PIXEL / Math.max(width, height));
-    return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
 /** Samples a loaded image as Apple does (a 64px decode redrawn at 24 x 24); undefined when the canvas is tainted. */
@@ -305,6 +132,7 @@ const WASH_WIDTH = 1920;
 const WASH_HEIGHT = 1080;
 /** `TVHeroAmbientRenderer.pointsPerPixel` (silo-apple 6eea7cf7): the wash is one bitmap at two screen points per pixel. */
 const WASH_POINTS_PER_PIXEL = 2;
+const PLAIN_WASH_POINTS_PER_PIXEL = 8;
 /** `TVRootHeroBackdrop` & `TVHeroAmbientRenderer` framed cover constants (silo-apple 198a3e90). */
 const COVER_HEIGHT = 380;
 const COVER_TOP_INSET = 170;
@@ -417,16 +245,9 @@ function drawCoverEffects(context: CanvasRenderingContext2D, width: number, heig
 }
 /**
  * `SiloTheme.Skyline.marqueeWashCrossfadeDuration` (silo-apple 648091a7): a new wash blends in over the old one for 0.7 s, longer than
- * the art's 0.24 s swap, so a change of focus drifts the page colours. `.skyline-wash-enter` (browse.css) runs the same 0.7 s.
+ * the art's 0.24 s swap, so a change of focus drifts the page colours.
  */
 const WASH_CROSSFADE_MILLISECONDS = 700;
-/**
- * The new bitmap is at 0.98 opacity 630 ms into the 0.7 s fade (CSS ease-in-out), so the bitmap under it goes then: a change of at most two levels
- * in these dark washes, and 70 ms less with two full-screen bitmaps up (#674). Without it the blend kept two up for 45 to 62% of a roll on the S95C
- * against 17 to 31% before, and up to three when the next swap came before the last had finished.
- */
-const WASH_DROP_MILLISECONDS = 630;
-
 /** `TVBackdropCornerWash.reach`: how far each corner's colour reaches before it is fully faded, as a fraction of the screen's width and height. */
 const WASH_REACH = 4 / 3;
 
@@ -453,11 +274,13 @@ function easeInOut(progress: number): number {
  * and shadow layers, so the draw does not grow.
  */
 function drawWash(canvas: HTMLCanvasElement, tints: Tints | undefined, options?: WashOptions): void {
-    canvas.width = WASH_WIDTH / WASH_POINTS_PER_PIXEL;
-    canvas.height = WASH_HEIGHT / WASH_POINTS_PER_PIXEL;
+    // Fork: without a cover's shadow and glow the wash is nothing but wide ramps, which stretch from a small bitmap with the same result.
+    const pointsPerPixel = options?.cover === undefined ? PLAIN_WASH_POINTS_PER_PIXEL : WASH_POINTS_PER_PIXEL;
+    canvas.width = WASH_WIDTH / pointsPerPixel;
+    canvas.height = WASH_HEIGHT / pointsPerPixel;
     const context = canvas.getContext("2d");
     if (context === null) { canvas.style.background = "#000"; return; }
-    context.scale(1 / WASH_POINTS_PER_PIXEL, 1 / WASH_POINTS_PER_PIXEL);
+    context.scale(1 / pointsPerPixel, 1 / pointsPerPixel);
     context.fillStyle = "#000";
     context.fillRect(0, 0, WASH_WIDTH, WASH_HEIGHT);
     if (tints !== undefined) {
@@ -487,17 +310,28 @@ function washBitmap(tints: Tints | undefined, options?: WashOptions): HTMLCanvas
     return canvas;
 }
 
+/** Fork: how often a colour drift redraws its small bitmap. */
+const WASH_STEP_MILLISECONDS = 33;
+
 /**
- * The one tint wash a root page keeps while its backdrops come and go (`TVHeroAmbientWash`): a new bitmap fades in over
- * the ones on screen, which stay fully opaque until it is, and a change that does not fade replaces them.
+ * The one tint wash a root page keeps while its backdrops come and go (`TVHeroAmbientWash`). Fork: it is always one bitmap. Upstream faded a
+ * second full-screen bitmap in over the first for 0.7 s after every move, and blending the two was the largest cost left per frame. Here the
+ * two are blended into the small bitmap itself on the same curve, so the screen only ever stretches one opaque layer.
  */
 export class HeroWash {
     readonly element = el("div", "skyline-wash");
     private readonly clock: Clock;
     private cancel = (): void => undefined;
+    private shown: HTMLCanvasElement | undefined;
+    /** The wash being faded to, and what it was drawn from, so a repeat of the same tint and cover is not drawn again. */
+    private target: { readonly canvas: HTMLCanvasElement; readonly tints: Tints | undefined; readonly source: unknown } | undefined;
+    /** The page as it was when the fade began, while one runs. */
+    private from: HTMLCanvasElement | undefined;
     private fadeStart = 0;
-    /** What the newest bitmap was drawn from, so a repeat of the same tint and cover is not drawn again. */
-    private drawn: { readonly canvas: HTMLCanvasElement; readonly tints: Tints | undefined; readonly source: unknown } | undefined;
+    /** Where the blend is drawn when the page can be handed finished bitmaps; undefined means it is drawn on the page's canvas. */
+    private readonly buffer = typeof OffscreenCanvas === "function" && "transferToImageBitmap" in OffscreenCanvas.prototype ? new OffscreenCanvas(1, 1) : undefined;
+    /** The page's canvas as a bitmap receiver. */
+    private receiver: ImageBitmapRenderingContext | undefined;
 
     constructor(clock: Clock) {
         this.clock = clock;
@@ -506,46 +340,79 @@ export class HeroWash {
 
     clear(): void {
         this.cancel();
-        this.drawn = undefined;
+        this.target = undefined;
+        this.from = undefined;
+        this.shown = undefined;
+        this.receiver = undefined;
         this.element.replaceChildren();
     }
 
     show(tints: Tints | undefined, fade: boolean, options?: WashOptions): void {
         this.cancel();
-        // A fade still under way is baked into the bitmap below it, at the opacity it has reached, so a roll of swaps never holds a third full-screen bitmap.
-        const [under, entering] = Array.from(this.element.children).slice(-2);
-        if (fade && under instanceof HTMLCanvasElement && entering instanceof HTMLCanvasElement && entering.classList.contains("skyline-wash-enter")) {
-            const context = under.getContext("2d");
-            if (context !== null) {
-                context.save();
-                context.setTransform(1, 0, 0, 1, 0, 0);
-                context.globalAlpha = easeInOut((this.clock.now() - this.fadeStart) / WASH_CROSSFADE_MILLISECONDS);
-                context.drawImage(entering, 0, 0);
-                context.restore();
-                entering.remove();
-            }
+        const shown = this.shown;
+        let from: HTMLCanvasElement | undefined;
+        if (fade && shown !== undefined) {
+            // A fade still under way carries on from the colours it has reached.
+            from = document.createElement("canvas");
+            from.width = shown.width;
+            from.height = shown.height;
+            from.getContext("2d")?.drawImage(shown, 0, 0);
         }
-        const below = Array.from(this.element.children);
-        const next = washBitmap(tints, options);
-        this.drawn = { canvas: next, tints, source: options?.cover?.source };
-        this.element.appendChild(next);
-        const drop = (): void => { for (const old of below) old.remove(); next.classList.remove("skyline-wash-enter"); };
-        if (!fade || below.length === 0) { drop(); return; }
-        next.classList.add("skyline-wash-enter");
+        this.from = from;
+        this.target = { canvas: washBitmap(tints, options), tints, source: options?.cover?.source };
         this.fadeStart = this.clock.now();
-        this.cancel = this.clock.schedule(drop, WASH_DROP_MILLISECONDS);
+        this.step();
     }
 
-    /** Redraws the newest bitmap with the tint sampled from its image, in place, so a fade under way carries on. */
+    /** Redraws the wash with the tint sampled from its image, in place, so a fade under way carries on. */
     update(tints: Tints | undefined, options?: WashOptions): void {
-        const newest = this.element.lastElementChild;
-        if (newest instanceof HTMLCanvasElement) {
-            const source = options?.cover?.source;
-            const drawn = this.drawn;
-            if (drawn !== undefined && drawn.canvas === newest && drawn.tints === tints && drawn.source === source) return;
-            drawWash(newest, tints, options);
-            this.drawn = { canvas: newest, tints, source };
-        } else this.show(tints, false, options);
+        const target = this.target;
+        if (target === undefined) { this.show(tints, false, options); return; }
+        const source = options?.cover?.source;
+        if (target.tints === tints && target.source === source) return;
+        drawWash(target.canvas, tints, options);
+        this.target = { canvas: target.canvas, tints, source };
+        this.paint();
+    }
+
+    private step(): void {
+        this.cancel();
+        this.cancel = () => undefined;
+        const left = WASH_CROSSFADE_MILLISECONDS - (this.clock.now() - this.fadeStart);
+        if (left <= 0) this.from = undefined;
+        this.paint();
+        if (this.from !== undefined) this.cancel = this.clock.schedule(() => this.step(), Math.min(WASH_STEP_MILLISECONDS, left));
+    }
+
+    /**
+     * Fork: each step is drawn off the page and handed over as a finished bitmap (`bitmaprenderer`), which the compositor stretches itself. A
+     * 2D canvas this small is painted as page content, so every step rasterised the whole 1920 x 1080 page again while the rows were moving.
+     */
+    private paint(): void {
+        const target = this.target;
+        if (target === undefined) return;
+        const { width, height } = target.canvas;
+        let shown = this.shown;
+        if (shown === undefined) {
+            shown = el("canvas", "skyline-wash-bitmap");
+            shown.style.cssText = target.canvas.style.cssText;
+            this.shown = shown;
+            this.receiver = this.buffer === undefined ? undefined : shown.getContext("bitmaprenderer") ?? undefined;
+            this.element.replaceChildren(shown);
+        }
+        // The canvas on the page says its size too: a new fade starts from a copy of it.
+        if (shown.width !== width || shown.height !== height) { shown.width = width; shown.height = height; }
+        const buffer = this.receiver === undefined ? shown : this.buffer ?? shown;
+        if (buffer.width !== width || buffer.height !== height) { buffer.width = width; buffer.height = height; }
+        const context = buffer.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+        if (context === null) { shown.style.background = "#000"; return; }
+        if (this.from !== undefined) {
+            context.drawImage(this.from, 0, 0, width, height);
+            context.globalAlpha = easeInOut((this.clock.now() - this.fadeStart) / WASH_CROSSFADE_MILLISECONDS);
+        }
+        context.drawImage(target.canvas, 0, 0);
+        context.globalAlpha = 1;
+        if (this.receiver !== undefined && this.buffer !== undefined) this.receiver.transferFromImageBitmap(this.buffer.transferToImageBitmap());
     }
 }
 
@@ -565,13 +432,7 @@ function fadedLayer(width: number, height: number, rtl: boolean, draw: (context:
     const context = layer.getContext("2d");
     if (context === null) return undefined;
     draw(context);
-    const ramp = context.createLinearGradient(rtl ? 0 : width, 0, rtl ? width : 0, 0);
-    ramp.addColorStop(0, "#000");
-    ramp.addColorStop(0.32, "#000");
-    ramp.addColorStop(1, "rgba(0,0,0,0)");
-    context.globalCompositeOperation = "destination-in";
-    context.fillStyle = ramp;
-    context.fillRect(0, 0, width, height);
+    fadeTowardText(context, width, height, rtl);
     return layer;
 }
 
@@ -581,7 +442,7 @@ function fadedLayer(width: number, height: number, rtl: boolean, draw: (context:
  * is a full-layer draw on the TV for each swap (#310); the pixels are the same. A ThumbHash fills the frame as `object-fit:
  * cover` did. Undefined where no 2D canvas can be made, so the frame keeps the stylesheet's layers.
  */
-export function heroPlaceholder(encoded: string | undefined, rtl: boolean): HTMLCanvasElement | undefined {
+export function heroPlaceholder(encoded: string | undefined, rtl: boolean, prepared = false): HTMLCanvasElement | undefined {
     const width = PLACEHOLDER_WIDTH;
     const height = Math.round(width * ART_FRAME_HEIGHT / ART_FRAME_WIDTH);
     const canvas = el("canvas", "hero-art-bitmap");
@@ -593,8 +454,10 @@ export function heroPlaceholder(encoded: string | undefined, rtl: boolean): HTML
     if (context === null) return undefined;
     const backing = fadedLayer(width, height, rtl, layer => { layer.fillStyle = "#0e0f12"; layer.fillRect(0, 0, width, height); });
     if (backing !== undefined) context.drawImage(backing, 0, 0);
+    // Fork: beside worker-prepared art the frame has no CSS mask, so its fade toward the rows is baked in too.
+    const finish = (): HTMLCanvasElement => { if (prepared) fadeTowardRows(context, width, height); return canvas; };
     const decoded = decodeThumbhash(encoded);
-    if (decoded === undefined) return canvas;
+    if (decoded === undefined) return finish();
     const source = document.createElement("canvas");
     source.width = decoded.width;
     source.height = decoded.height;
@@ -602,7 +465,7 @@ export function heroPlaceholder(encoded: string | undefined, rtl: boolean): HTML
     const scale = Math.max(width / decoded.width, height / decoded.height);
     const preview = fadedLayer(width, height, rtl, layer => layer.drawImage(source, (width - decoded.width * scale) / 2, (height - decoded.height * scale) / 2, decoded.width * scale, decoded.height * scale));
     if (preview !== undefined) context.drawImage(preview, 0, 0);
-    return canvas;
+    return finish();
 }
 
 function attachTintSampling(image: HTMLImageElement, url: string, cache: Map<string, Tints>, apply: (tints: Tints) => void): void {
@@ -624,7 +487,7 @@ function attachTintSampling(image: HTMLImageElement, url: string, cache: Map<str
     image.addEventListener("load", () => {
         const cached = cache.get(url);
         if (cached !== undefined) { apply(cached); return; }
-        if (!canReadArtwork() || !performanceMode()) { sampleOnMainThread(); return; }
+        if (!canReadArtwork()) { sampleOnMainThread(); return; }
         // Drawing the full-size image decoded a 1920 px backdrop on the main thread (about 110 ms on a Q60C, Tizen 9),
         // so the 64 px sample is decoded off the main thread from the bytes read again.
         void artworkBitmap(url, thumbSize(image.naturalWidth, image.naturalHeight)).then(thumb => {
@@ -688,6 +551,45 @@ export function heroCover(url: string, thumbhash: string | undefined, aspect: Co
 }
 
 /**
+ * Fork: Home's art drawn by the worker. The page only swaps in a finished bitmap: no decode, colour sampling or CSS mask here.
+ * The `<img>` stays unloaded and hidden, and takes over when the worker cannot read the art.
+ */
+function prepareInFrame(frame: HTMLElement, image: HTMLImageElement, url: string, thumbhash: string | undefined, cache: Map<string, Tints>, paint: (tints: Tints) => void): void {
+    const rtl = documentIsRightToLeft();
+    frame.classList.add("hero-art-surface", "hero-art-baked", "hero-art-prepared");
+    frame.dataset.art = "loading";
+    const place = (prepared: boolean): HTMLCanvasElement | undefined => {
+        const baked = heroPlaceholder(thumbhash, rtl, prepared);
+        if (baked !== undefined) frame.prepend(baked);
+        return baked;
+    };
+    const placeholder = place(true);
+    prepareHeroArt(url, { width: Math.ceil(ART_FRAME_WIDTH), height: ART_FRAME_HEIGHT, rtl }, () => frame.isConnected).then(art => {
+        if (art === "stale") return;
+        if (art === undefined) {
+            frame.classList.remove("hero-art-prepared");
+            placeholder?.remove();
+            place(false);
+            onDecoded(image, () => { frame.dataset.art = "loaded"; });
+            image.addEventListener("error", () => { frame.dataset.art = "failed"; image.remove(); appendMissingMark(frame); });
+            attachTintSampling(image, url, cache, paint);
+            image.src = url;
+            return;
+        }
+        const canvas = el("canvas", "skyline-backdrop");
+        canvas.width = art.bitmap.width;
+        canvas.height = art.bitmap.height;
+        canvas.setAttribute("aria-hidden", "true");
+        canvas.getContext("bitmaprenderer")?.transferFromImageBitmap(art.bitmap);
+        frame.appendChild(canvas);
+        // The first style of the new canvas is opacity 0; without this read its fade would be skipped.
+        void getComputedStyle(canvas).opacity;
+        frame.dataset.art = "loaded";
+        if (art.tints !== undefined) { cache.set(url, art.tints); paint(art.tints); }
+    });
+}
+
+/**
  * The backdrop for one marquee selection: the tint wash, the masked art block and the top scrim. Tints
  * already sampled for the URL apply at once; otherwise they follow the image's load.
  * `surface` is AsyncImageView's .surface placeholder (Details): the ThumbHash, else #0E0F12, while loading;
@@ -708,6 +610,12 @@ export function heroBackdrop(url: string, thumbhash: string | undefined, cache: 
     const image = el("img", "skyline-backdrop");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
+    if (surface && sink !== undefined && heroArtAvailable()) {
+        frame.appendChild(image);
+        root.appendChild(frame);
+        prepareInFrame(frame, image, url, thumbhash, cache, tints => paint(tints, true));
+        return root;
+    }
     attachTintSampling(image, url, cache, tints => paint(tints, true));
     if (surface) {
         frame.classList.add("hero-art-surface");

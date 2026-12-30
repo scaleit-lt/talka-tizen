@@ -109,7 +109,9 @@ async function signIn(tv: Tv): Promise<void> {
     await homeDetailsRead(tv);
 }
 
-const bundleReads = (tv: Tv): string[] => tv.packageReads.filter(path => path === "boot.js" || path.startsWith("js/")).sort();
+/** Fork: the modern bundle also starts js/hero-art.js once Home has a backdrop; the lowered one never may, so it stays in that list. */
+const bundleReads = (tv: Tv): string[] => tv.packageReads.filter(path => path === "boot.js" || path.startsWith("js/"))
+    .filter(path => path !== "js/hero-art.js" || !tv.packageReads.includes("js/main.js")).sort();
 
 async function openDetails(tv: Tv): Promise<void> {
     await tv.page.locator('.browse-card:not(.skyline-continue)[data-focus="movie:m0001"]').first().click();
@@ -151,7 +153,7 @@ test("the lowered Arabic Settings rail reaches every enabled row and restores fo
         assert.equal(await tv.page.locator(".settings").evaluate(node => getComputedStyle(node).direction), "rtl");
         for (const [category, first] of [
             ["general", "remember-profile"], ["appearance", "customize-rows:home"], ["playback", "quality"],
-            ["subtitles", "subtitle-language"], ["accountServer", "accounts"], ["supportAbout", "send-diagnostics"],
+            ["subtitles", "subtitle-language"], ["accountServer", "accounts"], ["supportAbout", "clear-diagnostics"],
         ]) {
             if (category !== "general") await tv.remote(40);
             assert.equal(await tv.focused(), category);
@@ -181,9 +183,8 @@ test("the lowered Arabic Settings rail reaches every enabled row and restores fo
         }
         await tv.remote(LEFT);
         await tv.page.keyboard.press("Enter");
-        assert.equal(await tv.focused(), "send-diagnostics-playback");
-        await tv.remote(BACK);
-        assert.equal(await tv.focused(), "send-diagnostics");
+        assert.equal(await tv.focused(), "clear-diagnostics", "clearing the log keeps focus, and nothing offers to send a report");
+        assert.equal(await tv.page.locator('[data-focus="send-diagnostics"], [data-focus="share-diagnostics"], [data-focus="auto-diagnostics"]').count(), 0);
         assert.deepEqual(violations, []);
         assert.deepEqual(tv.console, []);
     } finally { await tv.page.context().close(); }
@@ -1562,7 +1563,7 @@ for (const legacy of [false, true]) test(`The Live TV diagnostic stays private t
         await signIn(tv);
         await openSettings(tv);
         for (const key of [40, 40, 40, 40, 40, RIGHT]) await tv.remote(key);
-        assert.equal(await tv.focused(), "send-diagnostics");
+        assert.equal(await tv.focused(), "clear-diagnostics");
         assert.deepEqual(tv.fake.requests.filter(r => r.path.startsWith("/tv/")).map(r => r.path), ["/tv/capabilities"], "only the tab probe, no diagnostic reads");
         assert.equal(await tv.page.locator(".live-test").count(), 0);
         await pauseTvClock(tv);
@@ -1611,7 +1612,7 @@ for (const legacy of [false, true]) test(`The Live TV diagnostic stays private t
         assert.ok(!stats.includes(address) && !tv.console.some(line => line.includes(address)));
         for (const value of ["h264", "1920×1080", "aac", "0:03", "Rebuffering 1", "It was stopped."]) assert.ok(stats.includes(value), value);
         await tv.remote(BACK);
-        assert.equal(await tv.focused(), "send-diagnostics");
+        assert.equal(await tv.focused(), "clear-diagnostics");
         assert.equal(await panel.count(), 0);
         assert.equal(violations.length, 0);
         assert.equal(tv.console.length, 0);

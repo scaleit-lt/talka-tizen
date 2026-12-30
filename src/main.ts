@@ -12,7 +12,7 @@ import "./player/audiobookPlayer.css";
 
 const root = document.getElementById("screen");
 if (root === null) {
-    throw new Error("Auger's screen is missing");
+    throw new Error("Talka's screen is missing");
 }
 export const app = boot(root, APP_VERSION);
 

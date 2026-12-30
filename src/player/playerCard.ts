@@ -39,7 +39,7 @@ export function errorText(error: PlaybackError, retryable = true): string {
         case "revoked":
             return translate("error.invalid_token");
         case "backgrounded":
-            return "Playback stopped when you left Auger. Go back and select the title to play again.";
+            return "Playback stopped when you left Talka. Go back and select the title to play again.";
         case "server": {
             const reason = error.reason;
             if (reason === undefined) return translate(retryable ? "player.error.couldNotStartRetry" : "player.error.couldNotStart");

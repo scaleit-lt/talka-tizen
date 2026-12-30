@@ -15,6 +15,11 @@ export function canReadArtwork(): boolean {
     return artworkFetch !== undefined;
 }
 
+/** Fork: the same fetch, for heroArt.ts when no worker can read the art. */
+export function artworkReader(): FetchLike | undefined {
+    return artworkFetch;
+}
+
 /**
  * Decodes artwork at the given size off the main thread (createImageBitmap of the fetched bytes). Undefined when no
  * fetch is installed, the server refuses CORS, or the runtime cannot decode the type (SVG); callers keep their old path.

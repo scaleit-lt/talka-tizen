@@ -2,29 +2,18 @@ import assert from "node:assert/strict";
 import type { Locator } from "playwright";
 import type { Tv } from "./tv.ts";
 
-/** TVSettingsComponents.swift:208,214,272,279 and SiloTheme.swift:164 at silo-apple 08ff656f. */
+/** Fork: focus colours a Settings row and must not scale it, because a QE65QN95C drew the focused row stretched over its neighbours. */
 export async function focusSettingsRow(row: Locator): Promise<void> {
     await row.focus();
     const style = await row.evaluate(node => {
-        // Settle the row at rest before measuring a real focus transition on the same node.
         (node as HTMLElement).blur();
-        getComputedStyle(node).transform;
-        for (const animation of node.getAnimations()) animation.finish();
-        getComputedStyle(node).transform;
+        const rest = node.getBoundingClientRect();
         (node as HTMLElement).focus();
-        const animations = node.getAnimations();
-        for (const animation of animations) { animation.pause(); animation.currentTime = 60; }
-        const halfway = Number(new DOMMatrixReadOnly(getComputedStyle(node).transform).a);
-        for (const animation of animations) animation.finish();
-        const css = getComputedStyle(node);
-        return { halfway, transform: css.transform, property: css.transitionProperty, duration: css.transitionDuration, easing: css.transitionTimingFunction };
+        const moving = node.getAnimations().filter(animation => animation instanceof CSSTransition && /scale|transform/.test(animation.transitionProperty)).length;
+        const focused = node.getBoundingClientRect();
+        return { moving, transform: getComputedStyle(node).transform, grown: [focused.width - rest.width, focused.height - rest.height] };
     });
-    assert.ok(style.halfway > 1 && style.halfway < 1.012, `focus animates through an intermediate scale: ${style.halfway}`);
-    assert.equal(style.transform, "matrix(1.012, 0, 0, 1.012, 0, 0)");
-    assert.equal(style.duration, "0.12s");
-    assert.equal(style.easing, "ease-out");
-    assert.notEqual(style.property, "all", "only focus changes animate");
-    assert.notEqual(style.property, "transform", "press and release must not transition the transform");
+    assert.deepEqual(style, { moving: 0, transform: "matrix(1, 0, 0, 1, 0, 0)", grown: [0, 0] });
 }
 
 export async function holdSettingsRow(tv: Tv, row: Locator): Promise<void> {

@@ -98,6 +98,7 @@ export function platformOptions(appVersion: string): AppOptions {
     const avplay = findAVPlay();
     registerKeys(["MediaPlayPause", "MediaPlay", "MediaPause", "MediaStop", "MediaRewind", "MediaFastForward"]);
     return {
+        problemReports: false,
         core: {
             fetch: (url, init) => window.fetch(url, init),
             publicStorage: storage,

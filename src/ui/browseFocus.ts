@@ -367,6 +367,7 @@ export class FocusHost {
     scrollToTop(): void {
         // Commit the fallback viewport before optional repaints remember its position.
         this.scroll.stop();
+        this.scroll.dropGlide(this.viewport());
         this.viewport().scrollTop = 0;
     }
 
@@ -390,7 +391,7 @@ export class FocusHost {
     private applyVisit(visit: VisitSnapshot | undefined): void {
         const viewport = this.viewport();
         const targetTop = visit?.top ?? 0;
-        if (viewport.scrollTop !== targetTop) viewport.scrollTop = targetTop;
+        if (viewport.scrollTop !== targetTop) { this.scroll.dropGlide(viewport); viewport.scrollTop = targetTop; }
         this.container.querySelectorAll<HTMLElement>(".browse-row").forEach((row, index) => {
             SkylineScroll.prepareEpisodeRow(row);
             const entry = row.dataset.scrollEntry === undefined ? undefined : Array.from(row.children).find((node): node is HTMLElement => node instanceof HTMLElement && node.dataset.focus === row.dataset.scrollEntry);

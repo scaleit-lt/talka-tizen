@@ -105,7 +105,7 @@ test("the profile picker shows the Auger lockup, not a SILO text mark", async ()
         await picker(tv);
         const marks = await tv.page.locator('[data-screen="profiles"] .signin-wordmark, .profiles-flow .signin-wordmark').evaluateAll(nodes => nodes.map(node => ({ tag: node.tagName, alt: node.getAttribute("alt"), text: (node.textContent ?? "").trim() })));
         assert.ok(marks.length > 0, "the picker carries a wordmark");
-        for (const mark of marks) assert.deepEqual(mark, { tag: "IMG", alt: "Auger", text: "" });
+        for (const mark of marks) assert.deepEqual(mark, { tag: "IMG", alt: "Talka", text: "" });
     } finally { await tv.page.context().close(); await browser.close(); }
 });
 
@@ -166,7 +166,7 @@ test("Settings Accounts uses pane rows and Back returns to Settings", async () =
         });
         assert.equal(pane.header, capped(42));
         assert.equal(pane.icon, true);
-        assert.equal(pane.scale, 1.012);
+        assert.equal(pane.scale, 1);
         const near = (actual: number, expected: number, what: string): void => {
             assert.ok(Math.abs(actual - expected) < 0.05, `${what}: ${actual}`);
         };
@@ -425,7 +425,7 @@ test("the remember offer is Apple TV's centred alert over the picker, and Back a
         await tv.page.locator('[data-focus="profile:p-owner"]').click();
         const alert = tv.page.getByRole("alertdialog", { name: "Open Laura automatically?" });
         await alert.waitFor();
-        assert.equal(await alert.locator("p").textContent(), "Auger can skip Who's Watching and open this profile when it starts on this TV. You can change this later in Settings > General > Profile Selection.");
+        assert.equal(await alert.locator("p").textContent(), "Talka can skip Who's Watching and open this profile when it starts on this TV. You can change this later in Settings > General > Profile Selection.");
         assert.deepEqual(await alert.locator("button").allTextContents(), ["Ask Every Time", "Remember"], "the cancel button comes first, as in the tvOS alert");
         assert.equal(await tv.focused(), "remember", "focus starts on Remember");
         const layout = await alert.evaluate(node => {

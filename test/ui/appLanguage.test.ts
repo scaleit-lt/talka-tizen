@@ -106,7 +106,7 @@ test("a language another client stored that this build lacks shows as itself, wi
         const name = await tv.page.evaluate(() => { const own = new Intl.DisplayNames(["is"], { type: "language" }).of("is") ?? "is"; return own.charAt(0).toLocaleUpperCase("is") + own.slice(1); });
         assert.equal(await tv.page.locator('[data-focus="app-language"]').innerText(), `App language\n${name}`);
         await tv.page.locator('[data-focus="app-language"]').focus();
-        await tv.page.getByText(`Auger isn’t available in ${name} yet, so it uses the device language.`, { exact: true }).waitFor();
+        await tv.page.getByText(`Talka isn’t available in ${name} yet, so it uses the device language.`, { exact: true }).waitFor();
     }, settings => settings.profile().set(APP_LANGUAGE_KEY, "is"));
 });
 
