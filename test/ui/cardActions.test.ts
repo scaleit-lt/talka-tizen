@@ -858,6 +858,8 @@ test("a fresh Select while a card's item is still reading cannot activate the ca
         await selectLibraryMode(tv, "Browse");
         const card = tv.page.locator('.browse .browse-grid .browse-card').first();
         await card.waitFor();
+        // The card is read ahead for its page first; the reply below is the menu's own.
+        await card.focus(); await titleRested(tv);
         const id = await card.getAttribute("data-focus") ?? "";
         const read = tv.fake.hold(`/catalog/items/${encodeURIComponent(id)}`, true);
         await card.focus(); await tv.down(13); await tv.jump(650); await tv.up(13);
@@ -884,6 +886,8 @@ test("a card whose item cannot be read shows the alert instead of an empty menu"
         await selectLibraryMode(tv, "Browse");
         const card = tv.page.locator('.browse .browse-grid .browse-card').first();
         await card.waitFor();
+        // The card is read ahead for its page first; the reply below is the menu's own.
+        await card.focus(); await titleRested(tv);
         const id = await card.getAttribute("data-focus") ?? "";
         tv.fake.script(`/catalog/items/${encodeURIComponent(id)}?image_size=large`, problem(404, "not_found", "Not found"));
         // The alert lands while the opening hold is still down: its release is swallowed, and the next fresh Select is the alert's.
