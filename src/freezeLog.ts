@@ -1,6 +1,8 @@
 // Fork: an optional record of where the interface stood still, for Settings > Support & About. Off until the viewer
 // turns it on, kept in memory only, and never sent anywhere. It names screens and kinds of work, never titles.
 
+import type { PublicStorage } from "./session/deviceIdentity.ts";
+
 export const FREEZE_LOG_KEY = "talka.freezeLog";
 /** A pause shorter than this is not worth a line. */
 const NOTED_MS = 50;
@@ -30,7 +32,7 @@ let lines = new Map<string, FreezeLine>();
 let answers = new Map<string, number>();
 let stopWatching: (() => void) | undefined;
 
-const stored = (): Storage | undefined => { try { return window.localStorage; } catch { return undefined; } };
+let store: PublicStorage | undefined;
 export const freezeLogOn = (): boolean => running;
 
 /** Runs `work`, noting how long it took while the record is on. */
@@ -74,7 +76,7 @@ function note(where: string, kind: "press" | "pause", from: number, to: number):
     line[kind] = Math.max(line[kind], ms);
     lines.set(where, line);
     // The browser reports a long task only after it ended.
-    if (ms > worst) window.setTimeout(() => { line.work = describe(from, to); }, 100);
+    if (ms > worst) window.setTimeout(() => { line.work = describe(from, to); }, 500);
     if (lines.size > MAX_LINES) lines = new Map([...lines].sort((a, b) => Math.max(b[1].press, b[1].pause) - Math.max(a[1].press, a[1].pause)).slice(0, MAX_LINES / 2));
 }
 
@@ -136,7 +138,7 @@ function watch(): () => void {
 export function setFreezeLog(on: boolean): void {
     if (on === running) return;
     running = on;
-    try { if (on) stored()?.setItem(FREEZE_LOG_KEY, "1"); else stored()?.removeItem(FREEZE_LOG_KEY); } catch { /* The choice then lasts until the app closes. */ }
+    try { if (on) store?.setItem(FREEZE_LOG_KEY, "1"); else store?.removeItem(FREEZE_LOG_KEY); } catch { /* The choice then lasts until the app closes. */ }
     stopWatching?.();
     stopWatching = undefined;
     spans = []; tasks = []; lines = new Map(); answers = new Map();
@@ -144,9 +146,10 @@ export function setFreezeLog(on: boolean): void {
 }
 
 /** Continues a record that was left on. */
-export function resumeFreezeLog(): void {
+export function resumeFreezeLog(storage: PublicStorage | undefined): void {
+    store = storage;
     let on = false;
-    try { on = stored()?.getItem(FREEZE_LOG_KEY) === "1"; } catch { /* Off. */ }
+    try { on = store?.getItem(FREEZE_LOG_KEY) === "1"; } catch { /* Off. */ }
     if (on) setFreezeLog(true);
 }
 

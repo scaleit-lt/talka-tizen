@@ -2891,7 +2891,8 @@ journey("a library read while Home rests opens on its rows at once and is not re
     const sections = (): number => paths().length;
     assert.equal(sections(), 0, "nothing is read ahead while Home has only just opened");
     await tv.jump(1600);
-    await tv.eventually(async () => sections() > 0 && tv.pendingReplies === 0, "the library is read ahead");
+    await tv.eventually(async () => paths().some(path => path.startsWith("/library/12/")) && tv.pendingReplies === 0, "the library is read ahead");
+    await afterPaint(tv);
     // The first frame after the press already holds the titles: no loading page in between.
     const views = await tv.page.evaluate(() => {
         const seen: (string | undefined)[] = [];

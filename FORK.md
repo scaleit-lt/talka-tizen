@@ -24,3 +24,10 @@ What is different, all with Performance Mode off and the look unchanged:
   TV shows short names; build with `minify: false` in `scripts/build.mjs` to read one.
 - Home's rows are kept while a title is open (`keptRows` in `src/ui/browseViews.ts`) and put back on return. A row is built again only when its
   titles or the look of its cards changed, or a picture in it failed. The rows around the old place are drawn first (`restOnReturn`).
+- Libraries are read ahead while Home or a library page rests (`readAhead` in `src/ui/browse.ts`): Movies, Shows and Browse open on their titles
+  instead of an empty page that waits for Silo. Anything that makes a page stale drops what was read.
+- Home's saved copy is written only when it changed, and two seconds after the last press (`whenCalm`), not after every title that is read:
+  storage and the protected store hold up the whole interface. Removing something refused or signed out still happens at once.
+- An answer in which only the artwork signatures are new keeps the cards on screen (`src/ui/steadyRows.ts`).
+- The copy of a page that fades out holds only the cards that were on screen (`copyShown` in `src/ui/browseFocus.ts`).
+- Settings > Support & About > Record Freezes, off by default (`src/freezeLog.ts`): the TV's own measure of where the app stood still. Nothing is sent.

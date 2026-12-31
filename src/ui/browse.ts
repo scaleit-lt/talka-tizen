@@ -246,7 +246,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const session = server.session;
     const cache = session.browseCache;
     paceSnapshots(whenCalm);
-    resumeFreezeLog();
+    resumeFreezeLog(options.publicStorage);
     if (session.activeProfile === undefined || cache === undefined) {
         throw new Error("mountBrowse needs a selected profile");
     }
@@ -2077,7 +2077,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const readAhead = (): void => {
         cancelAhead();
         aheadReads?.abort();
+        const due = clock.now() + AHEAD_REST_MS;
         cancelAhead = clock.schedule(() => { void (async () => {
+            // The TV slept meanwhile: waking it has work of its own, so the rest begins anew.
+            if (clock.now() - due > 5000) { readAhead(); return; }
             const reads = new AbortController();
             aheadReads = reads;
             const from = top();

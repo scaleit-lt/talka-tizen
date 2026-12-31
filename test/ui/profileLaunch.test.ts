@@ -234,6 +234,8 @@ test("Switch Profile during an outage keeps root Back and the remembered profile
         // A late Home answer rewrites the stored snapshot; take it once the answers have landed so the outage cannot be blamed for that write.
         await tv.eventually(async () => tv.pendingReplies <= tv.fake.heldReplies, "Home answers delivered");
         await afterPaint(tv);
+        // It is written once the remote rests.
+        await tv.eventually(async () => (await tv.page.evaluate(() => window.appHarness.storage.getItem("silo.browseSnapshots.v1")))?.includes("/home/sections") === true, "Home saved");
         const snapshot = await tv.page.evaluate(() => window.appHarness.storage.getItem("silo.browseSnapshots.v1"));
         assert.match(snapshot ?? "", /\/home\/sections/);
         const devices = tv.fake.devices.size;
