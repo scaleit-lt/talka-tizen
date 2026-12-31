@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.25.0] - 2026-12-31
+
+### Features
+
+- **Updates**: Update Auger from inside the app ([#1393](https://github.com/threadalus/Auger-Tizen/pull/1393), [`56b406fd`](https://github.com/threadalus/Auger-Tizen/commit/56b406fd))
+
 ## [1.24.0] - 2026-12-30
 
 ### Features
