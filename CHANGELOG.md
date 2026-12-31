@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.27.0] - 2026-12-31
+
+### Features
+
+- **Remote**: Show the TV in Silo's device list ([#1402](https://github.com/threadalus/Auger-Tizen/pull/1402), [`4e12e1b2`](https://github.com/threadalus/Auger-Tizen/commit/4e12e1b2))
+
+### Fixes
+
+- **Live TV**: Keep tuning card until picture moves ([#1383](https://github.com/threadalus/Auger-Tizen/pull/1383), [`a5d6793f`](https://github.com/threadalus/Auger-Tizen/commit/a5d6793f))
+- **Playback**: Keep series names clear of Arabic intro buttons ([#1399](https://github.com/threadalus/Auger-Tizen/pull/1399), [`74602a7a`](https://github.com/threadalus/Auger-Tizen/commit/74602a7a))
+- **Playback**: Focus Keep Watching when a stream stops early ([#1400](https://github.com/threadalus/Auger-Tizen/pull/1400), [`0e10b267`](https://github.com/threadalus/Auger-Tizen/commit/0e10b267))
+- **Interface**: Match Profile form parity ([#1401](https://github.com/threadalus/Auger-Tizen/pull/1401), [`3a5bc73e`](https://github.com/threadalus/Auger-Tizen/commit/3a5bc73e))
+- **Diagnostics**: Preserve allowlisted refusal reasons ([#1403](https://github.com/threadalus/Auger-Tizen/pull/1403), [`5281a76e`](https://github.com/threadalus/Auger-Tizen/commit/5281a76e))
+- **Interface**: Inset the progress bar on every card ([#1406](https://github.com/threadalus/Auger-Tizen/pull/1406), [`da4dc644`](https://github.com/threadalus/Auger-Tizen/commit/da4dc644))
+
 ## [1.26.3] - 2026-12-31
 
 ### Fixes
