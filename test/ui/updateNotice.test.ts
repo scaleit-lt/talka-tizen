@@ -73,10 +73,23 @@ async function offered(tv: Tv): Promise<Locator> {
     return dialog;
 }
 
+/** The card keeps one width in the middle of the screen, with its buttons 16px apart in the middle of it. */
+async function assertCard(dialog: Locator, buttons: 1 | 2): Promise<void> {
+    const seen = await dialog.evaluate(node => {
+        // offsetWidth leaves out the focused button's scale; the middle of a box does not move with it.
+        const box = (each: HTMLElement): { middle: number; width: number } => { const { left, right } = each.getBoundingClientRect(); return { middle: Math.round((left + right) / 2), width: each.offsetWidth }; };
+        const panel = node.querySelector<HTMLElement>(".confirm-dialog");
+        const title = getComputedStyle(node.querySelector("h1")!);
+        return { title: [title.textAlign, title.lineHeight], panel: panel === null ? null : box(panel), buttons: [...node.querySelectorAll("button")].map(box) };
+    });
+    assert.deepEqual(seen, { title: ["center", "46px"], panel: { middle: 960, width: 696 }, buttons: (buttons === 1 ? [960] : [822, 1098]).map(middle => ({ middle, width: 260 })) });
+}
+
 updateTest("Update opens TV-Store, and an update left there is offered again next launch", true, async ({ tv, reads, launch }) => {
     await launch();
     const dialog = await offered(tv);
-    assert.equal(await dialog.locator("p").textContent(), "Auger 1.24.0 is available. You have 1.23.0.");
+    assert.equal(await dialog.locator("p").textContent(), "Auger 1.24.0 is ready to install. You have 1.23.0.");
+    await assertCard(dialog, 2);
     assert.equal(await tv.focused(), "update");
     await tv.remote(RIGHT);
     assert.equal(await tv.focused(), "update-later");
@@ -112,15 +125,18 @@ updateTest("Not Now and Back both keep that version quiet", true, async ({ tv, r
 
 updateTest("without TV-Store, Update explains the other ways", false, async ({ tv, launch }) => {
     await launch();
-    const dialog = await offered(tv);
+    await offered(tv);
     await tv.remote(ENTER);
+    const dialog = tv.page.getByRole("dialog", { name: "Couldn’t Open TV-Store" });
     await dialog.getByRole("button", { name: "Done", exact: true }).waitFor();
+    await assertCard(dialog, 1);
     assert.match(await dialog.locator("p").textContent() ?? "", /the same way you installed it, such as with Apps2Samsung/);
     assert.equal(await dialog.getByRole("button").count(), 1);
     assert.equal(await tv.focused(), "update-later");
     for (const key of [LEFT, RIGHT]) { await tv.remote(key); assert.equal(await tv.focused(), "update-later"); }
     await tv.remote(ENTER);
     await dialog.waitFor({ state: "detached" });
+    assert.match(await tv.page.evaluate(key => window.appHarness.storage.getItem(key), DECLINED_KEY) ?? "", /^1\.24\.0 \d+$/);
 });
 
 updateTest("the check waits for Home to load", true, async ({ tv, reads }) => {
@@ -182,8 +198,9 @@ for (const [where, leave] of [
 async function installing(tv: Tv, launch: () => Promise<void>): Promise<Locator> {
     await tv.page.evaluate(() => window.appHarness.updatesFrom(true, true));
     await launch();
-    const dialog = await offered(tv);
+    await offered(tv);
     await tv.remote(ENTER);
+    const dialog = tv.page.getByRole("dialog", { name: "Updating Auger" });
     await tv.eventually(() => tv.page.evaluate(() => window.appHarness.install !== undefined), "the install");
     assert.equal(await tv.page.evaluate(() => window.appHarness.install?.version), "1.24.0");
     return dialog;
@@ -197,10 +214,28 @@ updateTest("Update downloads in place, shows how far it is, and restarts", true,
     assert.equal(await dialog.getByRole("button").count(), 1);
     assert.equal(await dialog.getByRole("button").textContent(), "Cancel");
     assert.equal(await tv.focused(), "update-later");
-    for (const [share, shown] of [[0.456, "Downloading Auger 1.24.0… 40%"], [1, "Installing Auger 1.24.0…"]] as const) {
+    await assertCard(dialog, 1);
+    const bar = dialog.getByRole("progressbar", { name: "Download" });
+    assert.equal(await bar.getAttribute("aria-valuenow"), "0");
+    await text.evaluate(node => { new MutationObserver(changes => { node.dataset.writes = String(Number(node.dataset.writes ?? 0) + changes.length); }).observe(node, { childList: true }); });
+    for (const [share, percent, shown] of [[0.456, "45", "Downloading Auger 1.24.0…"], [0.7, "70", "Downloading Auger 1.24.0…"], [1, "100", "Installing Auger 1.24.0…"]] as const) {
         await tv.page.evaluate(share => window.appHarness.install?.progress(share), share);
         assert.equal(await text.textContent(), shown);
+        assert.equal(await bar.getAttribute("aria-valuenow"), percent);
+        await tv.eventually(() => bar.evaluate((node, share) => Math.abs((node.firstElementChild?.getBoundingClientRect().width ?? 0) - 600 * share) < 1, share), `the bar at ${percent}%`);
     }
+    const fill = bar.locator("div");
+    const slide = (): Promise<string> => fill.evaluate(node => getComputedStyle(node).transitionDuration);
+    assert.equal(await slide(), "0.2s");
+    await tv.page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await slide(), "0s");
+    await tv.page.emulateMedia({ reducedMotion: "no-preference" });
+    await tv.page.evaluate(() => { document.documentElement.dataset.performanceMode = ""; document.documentElement.dir = "rtl"; });
+    assert.equal(await slide(), "0s");
+    await tv.page.evaluate(() => window.appHarness.install?.progress(0.5));
+    assert.deepEqual(await fill.evaluate(node => { const { left, right } = node.getBoundingClientRect(); return [left, right].map(Math.round); }), [960, 1260], "right to left fills from the right");
+    await tv.page.evaluate(() => { delete document.documentElement.dataset.performanceMode; document.documentElement.dir = "ltr"; window.appHarness.install?.progress(1); });
+    assert.equal(await text.getAttribute("data-writes"), "3", "a screen reader hears each step change, not every percent");
     assert.equal(await tv.page.evaluate(() => window.appHarness.restarts), 0);
     await finish(tv, "ready");
     await tv.eventually(() => tv.page.evaluate(() => window.appHarness.restarts === 1), "the restart");
@@ -221,16 +256,19 @@ updateTest("Cancel and Back stop an update without turning it down", true, async
 });
 
 updateTest("a failed update says so and is offered again next launch", true, async ({ tv, launch }) => {
-    const dialog = await installing(tv, launch);
+    await installing(tv, launch);
     await finish(tv, "failed");
+    const dialog = tv.page.getByRole("dialog", { name: "Couldn’t Update Auger" });
     await dialog.getByRole("button", { name: "Done", exact: true }).waitFor();
-    assert.match(await dialog.locator("p").textContent() ?? "", /couldn’t install the update/);
+    assert.match(await dialog.locator("p").textContent() ?? "", /offer the update again/);
+    assert.equal(await dialog.getByRole("progressbar").count(), 0);
+    await assertCard(dialog, 1);
     assert.equal(await tv.focused(), "update-later");
     await tv.remote(ENTER);
     await dialog.waitFor({ state: "detached" });
     assert.equal(await tv.page.evaluate(() => window.appHarness.storeRequests), 0);
     await launch();
-    await dialog.waitFor();
+    await offered(tv);
 });
 
 updateTest("a release that needs a new package goes to TV-Store", true, async ({ tv, launch }) => {
@@ -308,7 +346,7 @@ for (const { what, breaks, older = false } of BUILT) test(`the built package ${w
         await tv.page.locator('[data-focus="ask-every-launch"]').click();
         await tv.page.locator('[data-view="home"] [data-focus="movie:m0001"]').first().waitFor();
         await homeDetailsRead(tv);
-        await offered(tv);
+        await assertCard(await offered(tv), 2);
 
         const entry = (): Promise<string | null | undefined> => tv.page.evaluate((name: string) => document.querySelector('script[src$="' + name + '"]')?.getAttribute("src"), main);
         const marker = (key: string): Promise<string | null> => tv.page.evaluate(key => localStorage.getItem(key), key);
