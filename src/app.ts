@@ -1,4 +1,5 @@
 import type { AudiobookPlayRequest } from "./player/audiobookController.ts";
+import type { PlayRequest as ControllerPlayRequest } from "./player/controller.ts";
 import { AudiobookHost } from "./player/audiobookHost.ts";
 import { mountChannelPlayer, type ChannelRequest } from "./player/channelPlayer.ts";
 import type { PlayerScreen } from "./player/playerScreen.ts";
@@ -29,6 +30,10 @@ import { AccountDirectory, AccountVault, type SavedAccount } from "./session/acc
 import { openSecretStore } from "./session/secretStore.ts";
 import { onCatalogLoaded, translate } from "./i18n/translate.ts";
 import { lateRedraw } from "./ui/selectRelease.ts";
+import { operations as apiOperations } from "./api/operations.ts";
+import { applySeriesLine, playChoices, withStartAudioLanguage } from "./ui/browseModel.ts";
+import type { RemoteCommand } from "./contracts/v2/remotePlayback.ts";
+import { RemoteDevices, remoteDeviceName } from "./player/remoteDevices.ts";
 
 export interface AppOptions {
     readonly core: SessionCoreDeps;
@@ -64,6 +69,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     let profiles: ProfileScreens | undefined;
     let browse: Browse | undefined;
     let player: PlayerScreen | undefined;
+    let remoteDevices: RemoteDevices | undefined;
     let activeWatchPartyContext: WatchPartyPlaybackContext | undefined;
     let audiobookHost: AudiobookHost | undefined;
     let profile: ProfileHandoff | undefined;
@@ -158,6 +164,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     let cancelPendingVideoBack: (() => void) | undefined;
     const setPlayer = (next: PlayerScreen | undefined): void => {
         player = next;
+        remoteDevices?.attachPlayer(next?.remote);
         speedRetest.media("video", next !== undefined);
     };
     const cancelPendingVideoStart = (): void => {
@@ -183,6 +190,8 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
         profile?.signal.removeEventListener("abort", stopContent);
         profile = undefined;
         closeDialog();
+        remoteDevices?.destroy();
+        remoteDevices = undefined;
         player?.destroy();
         setPlayer(undefined);
         audiobookHost?.destroy();
@@ -380,6 +389,43 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
         active.signal.addEventListener("abort", () => diagnostics.clear(), { once: true });
         const avatar = avatarReference(active.profile);
         const text = avatarText(active.profile);
+        const remoteBusy = (): boolean => appOverlayActive() || audiobookHost?.isActive === true || (browse?.remoteBusy() ?? false);
+        const openRemote = async (command: RemoteCommand, signal: AbortSignal): Promise<void> => {
+            if (command.contentId === undefined || command.fileId === undefined || command.playbackAttemptId === undefined || command.position === undefined || command.paused === undefined) throw new Error("remote_start_invalid");
+            const detail = await server.session.call({ ...apiOperations.getCatalogItem(command.contentId), profileScoped: true, signal });
+            if (detail.id !== command.contentId || (detail.type !== "movie" && detail.type !== "episode")) throw new Error("remote_start_unavailable");
+            const file = detail.versions.find(version => version.fileId === command.fileId);
+            if (file === undefined || file.presentationPartIndex !== undefined) throw new Error("remote_start_unavailable");
+            const choices = playChoices(detail, command.fileId, undefined);
+            if (choices === undefined) throw new Error("remote_start_unavailable");
+            let request: ControllerPlayRequest = {
+                ...choices.fromStart,
+                startSeconds: command.position,
+                subtitle: { kind: command.subtitlesOff === true ? "off" : "auto" },
+                ...(command.subtitlesOff === true || command.subtitleTrackId === undefined ? {} : { subtitleTrackId: command.subtitleTrackId }),
+                remotePlaybackAttemptId: command.playbackAttemptId,
+                remoteStartPaused: command.paused,
+                overview: detail.overview,
+                runtimeMinutes: detail.runtimeMinutes,
+                year: detail.year,
+                backdropUrl: detail.backdropUrl,
+                backdropIsEpisodeStill: detail.backdropIsEpisodeStill,
+                seriesBackdropUrl: detail.seriesBackdropUrl,
+                ...(file.durationSeconds > 0 ? { durationSeconds: file.durationSeconds } : detail.durationSeconds === undefined ? {} : { durationSeconds: detail.durationSeconds }),
+                ...(command.audioTrackId === undefined ? {} : { audioTrackId: command.audioTrackId }),
+            };
+            request = withStartAudioLanguage(request, file);
+            if (detail.type === "episode") request = applySeriesLine(request, {
+                ...(detail.seriesTitle === undefined ? {} : { seriesTitle: detail.seriesTitle }),
+                ...(detail.seasonNumber === undefined ? {} : { seasonNumber: detail.seasonNumber }),
+                ...(detail.episodeNumber === undefined ? {} : { episodeNumber: detail.episodeNumber }),
+                ...(detail.episodeLabels === undefined ? {} : { episodeLabels: detail.episodeLabels }),
+                ...(detail.airDate === undefined ? {} : { airDate: detail.airDate }),
+            });
+            // The viewer may have opened something, or the phone withdrawn, while the title loaded.
+            if (signal.aborted || remoteBusy()) throw new Error("remote_start_unavailable");
+            content.beginPlayback(request);
+        };
         const content = mountBrowse(root, {
             livePlatform: options.player,
             server,
@@ -474,6 +520,16 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
             });
         }
         browse = content;
+        remoteDevices = new RemoteDevices({
+            session: server.session,
+            name: remoteDeviceName(options.core.deviceName),
+            ...(options.core.clock === undefined ? {} : { clock: options.core.clock }),
+            isBusy: remoteBusy,
+            open: openRemote,
+        });
+        remoteDevices.attachPlayer(player?.remote);
+        remoteDevices.setVisible(!document.hidden);
+        remoteDevices.start();
     };
 
     const playAudiobook = (active: ProfileHandoff, content: Browse, request: AudiobookPlayRequest): void => {
@@ -688,6 +744,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     const onOnline = (): void => { speedRetest.online(); };
     const onVisibility = (): void => {
         speedRetest.visible(!document.hidden);
+        if (document.hidden) remoteDevices?.setVisible(false);
         if (activeServer === undefined || activeServer.session.activeProfile === undefined) return;
         if (document.hidden) { activeServer.profileLaunch.recordAway(); return; }
         const expired = activeServer.profileLaunch.requiresSelection();
@@ -697,7 +754,11 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
             stopContent();
             activeServer.session.setProfile(undefined, "profile_cleared");
             profiles?.switchProfile();
-        } else activeServer.profileLaunch.recordActive();
+        } else {
+            activeServer.profileLaunch.recordActive();
+            // Not before the check above: a locked Profile stays out of the device list.
+            remoteDevices?.setVisible(true);
+        }
     };
     const onPageHide = (): void => { activeServer?.profileLaunch.recordAway(); destroy(); };
     const destroy = (): void => {

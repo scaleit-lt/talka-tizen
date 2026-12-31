@@ -2280,6 +2280,99 @@ appTest("saved server profile 15/45 reaches the composed controller and every re
     assert.equal(tv.fake.requests.filter(r => r.path === "/playback/start").length, 1);
 });
 
+/** A server that, like the real one, repeats its command until the TV answers it. */
+function remoteServer(tv: Tv): { deliver(command: Record<string, unknown> | undefined): void; readonly responses: readonly Record<string, unknown>[]; result(id: string): unknown } {
+    tv.fake.remoteDevicesEnabled = true;
+    let revision = 1;
+    let pending: Record<string, unknown> | undefined;
+    const responses: Record<string, unknown>[] = [];
+    const deliver = (command: Record<string, unknown> | undefined): void => { pending = command; revision++; };
+    const result = (id: string): unknown => responses.find(response => response.command_id === id)?.result;
+    tv.fake.extraRoutes.unshift((method, path, _headers, body) => {
+        if (method !== "POST" || (path !== "/playback/remote/sync" && path !== "/playback/remote/responses")) return undefined;
+        if (path === "/playback/remote/responses" && body !== undefined) {
+            responses.push(body);
+            if (body.command_id === pending?.id) deliver(undefined);
+        }
+        // Like the server, repeat a command until the TV answers it.
+        return { status: 200, body: { self_id: "augur", revision, server_ms: 10_000 + revision, devices: [], groups: [], commands: pending === undefined ? [] : [pending], operations: [] } };
+    });
+    return { deliver, responses, result };
+}
+
+appTest("a remote launch starts the requested file and yield returns to Home with focus", async (tv, playback) => {
+    const { deliver, responses, result } = remoteServer(tv);
+    await signIn(tv);
+    deliver({
+        id: "remote-start-1", operation_id: "remote-operation-1", operation_action: "launch", action: "start",
+        playback_attempt_id: "remote-attempt", content_id: "movie:m0001", file_id: "42", position: 30, paused: true,
+        audio_track_id: "file:42:audio:0", subtitle_track_id: "file:42:subtitle:1", expires_at_ms: 100_000,
+    });
+    await tv.eventually(async () => tv.fake.requests.some(request => request.path === "/playback/start"), "remote launch start");
+    const start = tv.fake.requests.find(request => request.path === "/playback/start");
+    assert.equal(start?.body?.file_id, "42");
+    assert.equal(start?.body?.playback_attempt_id, "remote-attempt");
+    assert.equal(start?.body?.allow_alternate_versions, false);
+    assert.equal(start?.body?.start_position, 30);
+    assert.equal(start?.body?.audio_track_id, "file:42:audio:0");
+    assert.equal(start?.body?.subtitle_track_id, "file:42:subtitle:1");
+    await tv.eventually(() => tv.page.evaluate(() => window.appHarness.avplay.pendingPrepares > 0), "AVPlay preparation");
+    await tv.page.evaluate(() => {
+        const avplay = window.appHarness.avplay;
+        avplay.finishPrepare();
+        if (avplay.calls[avplay.calls.length - 1]?.startsWith("seekTo") === true) avplay.finishSeek();
+    });
+    await tv.eventually(async () => result("remote-start-1") === "started", "remote launch response");
+    assert.notEqual(await tv.page.evaluate(() => window.appHarness.avplay.state), "PLAYING", "a paused start stays paused");
+    await tv.page.evaluate(() => window.appHarness.avplay.tick(32_000));
+    deliver({
+        id: "remote-yield-1", operation_id: "remote-operation-2", operation_action: "move", action: "yield",
+        session_id: [...playback.sessions.keys()][0], expires_at_ms: 100_000,
+    });
+    await tv.eventually(async () => result("remote-yield-1") === "ended", "remote yield response");
+    assert.equal(responses.length, 2, "each command is answered once");
+    await tv.page.locator('[data-view="home"] [data-focus="movie:m0001"]').first().waitFor();
+    try {
+        await tv.eventually(async () => await tv.focused() === "movie:m0001", "Home focus after remote yield");
+    } catch (error) {
+        throw new Error(`${error}; screen=${await tv.screen()}; focused=${await tv.focused()}; player=${await tv.page.locator('[data-screen="player"]').count()}; active=${JSON.stringify(await tv.page.evaluate(() => ({ tag: document.activeElement?.tagName, focus: document.activeElement?.getAttribute("data-focus") })))}; responses=${JSON.stringify(responses)}`);
+    }
+    assert.equal(await tv.page.locator('[data-screen="player"]').count(), 0);
+    const sessionId = [...playback.sessions.keys()][0];
+    assert.ok(sessionId);
+    assert.ok(playback.session(sessionId).receipt);
+    const stop = tv.fake.requests.find(request => request.method === "DELETE" && request.path === "/playback/" + sessionId);
+    assert.equal(stop?.body?.position, 32);
+});
+
+appTest("a phone is turned away while the viewer has a panel open, and not once it closes", async tv => {
+    const remote = remoteServer(tv);
+    let offers = 0;
+    const offered = async (): Promise<unknown> => {
+        const id = `offer-${++offers}`;
+        remote.deliver({ id, operation_id: `operation-${offers}`, operation_action: "launch", action: "offer", content_id: "movie:m0001", file_id: "42", expires_at_ms: 100_000 });
+        await tv.eventually(async () => remote.result(id) !== undefined, "answer to an offer");
+        return remote.result(id);
+    };
+    await signIn(tv);
+    assert.equal(await offered(), "ready");
+    await tv.page.locator('[data-view="home"] [data-focus="movie:m0001"]').first().click();
+    await tv.page.locator('[data-focus="more"]').click();
+    await tv.page.getByRole("dialog", { name: "More", exact: true }).waitFor();
+    assert.equal(await offered(), "failed", "the More panel of Details");
+    await tv.remote(10009);
+    await tv.page.getByRole("dialog", { name: "More", exact: true }).waitFor({ state: "detached" });
+    assert.equal(await offered(), "ready");
+    await tv.remote(10009);
+    await tv.page.locator('[data-view="home"]').waitFor();
+    await tv.page.locator('.skyline-roots [data-focus="movies"]').click();
+    await selectLibraryMode(tv, "Browse");
+    await tv.page.locator('.browse-controls [data-focus="sort"]').click();
+    await tv.page.locator('[data-focus="sort:year"]').waitFor();
+    assert.equal(await offered(), "failed", "the Sort panel of a library");
+    assert.equal(tv.fake.requests.some(request => request.path === "/playback/start"), false);
+});
+
 // The Settings choice reaches the player only through startPlayback's threshold callback in src/app.ts. Without it the
 // controller falls back to 3, so the second episode would count down and start the third on its own.
 appTest("a Still watching prompt saved in Settings gates Auto-play after that many unattended episodes", async (tv, playback, catalog) => {

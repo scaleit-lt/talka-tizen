@@ -1153,6 +1153,21 @@ test("Auto with no subtitle language starts on the file's default track, else a 
     }
 });
 
+test("a start naming the server's own subtitle keeps it over the file's default and the saved preference", async () => {
+    const decision = decodePlaybackDecision(fixture("playback_start_opaque_ids"));
+    assert.equal(decision.outcome, "playable");
+    if (decision.outcome !== "playable") return;
+    const subtitleTracks = catalogTracks(decision.plan.subtitle.inventory).map((track, index) => index === 2 ? { ...track, isDefault: true as const } : track);
+    const r = await rig();
+    scriptWatch(r, { effective_subtitle_mode: "auto", effective_show_forced_subtitles: true });
+    try {
+        await playMovie(r, { ...MOVIE, subtitle: { kind: "auto" }, subtitleTracks, subtitleTrackId: "file:42:subtitle:1" });
+        assert.equal(only(requests(r.h, "/playback/start")).body?.subtitle_track_id, "file:42:subtitle:1");
+        assert.equal(tracks(r).selectedSubtitleId, "file:42:subtitle:1");
+        assert.equal(replans(r.h).length, 0);
+    } finally { r.controller.destroy(); }
+});
+
 test("a start with no subtitle choice still plays on the server's default when the preference read fails", async () => {
     const r = await rig();
     r.server.next.push({ subtitle: 0 });
@@ -1758,6 +1773,8 @@ async function embeddedSwitchRig(timeline?: Record<string, unknown>): Promise<{ 
 }
 
 function assertAVPlayDrawsFrench(r: Rig): void {
+    assert.equal(r.controller.remoteState()?.subtitleTrackId, "file:42:subtitle:5", "other devices hear of the track on screen");
+    assert.equal(r.controller.remoteState()?.subtitlesOff, false);
     assert.equal(r.avplay.calls.filter(call => call.startsWith("setSelectTrack TEXT")).at(-1), "setSelectTrack TEXT 3", "AVPlay draws French");
     assert.equal(r.avplay.calls.filter(call => call.startsWith("setSilentSubtitle")).at(-1), "setSilentSubtitle false");
     assert.equal(r.avplay.state, "PLAYING", "the open stream keeps playing");

@@ -149,6 +149,12 @@ export interface PlayRequest {
     /** Effective subtitle preferences already on the version, so Auto can be named before start. */
     readonly subtitlePreferences?: SubtitlePreferences;
     readonly allowAlternateVersions?: false;
+    /** The server's own id for the subtitle to start with, on this exact file. */
+    readonly subtitleTrackId?: string;
+    /** Remote start identity supplied by the server. It must be echoed byte-for-byte. */
+    readonly remotePlaybackAttemptId?: string;
+    /** Remote start can present the first frame paused. */
+    readonly remoteStartPaused?: boolean;
     /** Synchronized Watch Party playback keeps normal seek/EOF behavior for Skip Credits (#795). */
     readonly watchParty?: true;
     readonly watchPartyContext?: WatchPartyPlaybackContext | undefined;
@@ -215,6 +221,41 @@ export interface PlaybackExits {
 }
 
 export type AudioTracks = { readonly state: "loading" } | { readonly state: "failed" } | { readonly state: "ready"; readonly choices: readonly TrackChoice[] };
+
+export interface RemotePlaybackState {
+    readonly sessionId: string | undefined;
+    readonly playbackAttemptId: string | undefined;
+    readonly contentId: string;
+    readonly fileId: string;
+    readonly positionSeconds: number;
+    readonly durationSeconds: number | undefined;
+    readonly paused: boolean;
+    readonly audioTrackId: string | undefined;
+    readonly subtitleTrackId: string | undefined;
+    readonly subtitlesOff: boolean;
+    readonly presented: boolean;
+    readonly busy: boolean;
+    readonly hidden: boolean;
+    readonly watchParty: boolean;
+    readonly live: boolean;
+    readonly extra: boolean;
+}
+
+export type RemoteControlName = "pause" | "unpause" | "play_pause" | "seek";
+export type RemoteControlOutcome = { readonly status: "completed" } | { readonly status: "rejected"; readonly error?: string };
+export interface RemoteStopOutcome {
+    readonly accepted: boolean;
+    readonly sessionId: string | undefined;
+    readonly positionSeconds: number | undefined;
+}
+export interface RemotePlaybackPort {
+    remoteState(): RemotePlaybackState | undefined;
+    subscribeRemote(listener: (state: RemotePlaybackState | undefined) => void): () => void;
+    remoteControl(name: RemoteControlName, position?: number): Promise<RemoteControlOutcome>;
+    remoteStop(): Promise<RemoteStopOutcome>;
+    /** Closes the player a remote start opened. Resolves true once the server is known to hold no stream for it. */
+    remoteAbandon(playbackAttemptId: string): Promise<boolean>;
+}
 
 export interface TrackView {
     readonly ai?: SubtitleAIView | undefined;
@@ -442,7 +483,18 @@ function awaitWithAbort(promise: Promise<unknown>, signal: AbortSignal): Promise
     });
 }
 
-export class PlaybackController implements PlayerControls {
+/**
+ * AVPlay's clock runs this far ahead of the picture and sound that a viewer gets. No API reports it.
+ * shortcut: set by eye and ear on one S95C with a soundbar beside a phone, make it a setting if other TVs echo.
+ */
+const OUTPUT_DELAY_SECONDS = 0.3;
+
+/** Only a refusal proves that a sent start left no stream. A lost or unreadable answer does not. */
+function mayHoldStream(error: unknown): boolean {
+    return !(error instanceof ApiError && error.status !== undefined && !error.transient);
+}
+
+export class PlaybackController implements PlayerControls, RemotePlaybackPort {
     readonly watchPartyAdapter: WatchPartyPlaybackAdapter;
     private readonly party: WatchPartyPlayer;
     private readonly upNext: UpNext;
@@ -619,7 +671,9 @@ export class PlaybackController implements PlayerControls {
             request,
             signal,
         );
-        const playbackAttemptId = this.newId();
+        // Try Again sends the same request, but the server accepts its attempt id for one start only.
+        const remoteId = request.remotePlaybackAttemptId === this.remoteAttempt?.request.remotePlaybackAttemptId ? undefined : request.remotePlaybackAttemptId;
+        const playbackAttemptId = remoteId ?? this.newId();
         const hud = new HUDState();
         if (this.deps.channel) hud.aspect = this.deps.channel.aspect;
         const attempt: Attempt = {
@@ -649,7 +703,7 @@ export class PlaybackController implements PlayerControls {
             attemptedKeys: [],
             recoveries: 0,
             sourceSeconds: request.startSeconds ?? 0,
-            paused: syncedWatchParty || !!this.deps.channel?.pause || this.takeSleepPause(),
+            paused: syncedWatchParty || (remoteId !== undefined && request.remoteStartPaused === true) || !!this.deps.channel?.pause || this.takeSleepPause(),
             qualityPreference: "auto",
             bandwidthCapKbps: undefined,
             autoBandwidthCapKbps: undefined,
@@ -703,7 +757,83 @@ export class PlaybackController implements PlayerControls {
         attemptRef.current = attempt;
         this.attempt = attempt;
         this.show({ phase: "loading", title: request.title });
-        void this.begin(attempt, playbackAttemptId);
+        if (remoteId !== undefined) this.remoteAttempt = attempt;
+        attempt.startup = this.begin(attempt, playbackAttemptId);
+    }
+
+    private remoteAttempt: Attempt | undefined;
+
+    remoteState(): RemotePlaybackState | undefined {
+        const attempt = this.active();
+        if (attempt === undefined) return undefined;
+        const plan = attempt.plan;
+        const session = attempt.session;
+        // What the viewer sees, which can differ from the plan after AVPlay switched the track itself.
+        const subtitleTrackId = plan === undefined ? undefined : attempt.subtitles.shownSubtitleId(plan);
+        return {
+            sessionId: session?.id,
+            playbackAttemptId: session?.playbackAttemptId ?? attempt.request.remotePlaybackAttemptId,
+            contentId: attempt.request.contentId,
+            fileId: plan?.effectiveMediaFileId ?? attempt.request.fileId,
+            positionSeconds: attempt.started ? this.positionNow(attempt) : attempt.sourceSeconds,
+            durationSeconds: plan?.durationSeconds,
+            paused: attempt.pauseAfterSeek ?? attempt.paused,
+            audioTrackId: plan?.selectedTracks.audio?.id,
+            subtitleTrackId,
+            subtitlesOff: plan === undefined ? attempt.request.subtitle?.kind === "off" : subtitleTrackId === undefined,
+            presented: attempt.presented,
+            busy: !attempt.presented || attempt.busy || attempt.restoring || attempt.suspended || attempt.suspendedReady,
+            hidden: attempt.hidden,
+            watchParty: attempt.request.watchParty === true || this.party.synced(attempt),
+            live: attempt.request.tvReceivedAt !== undefined || this.deps.channel !== undefined,
+            extra: attempt.request.extra === true,
+        };
+    }
+
+    subscribeRemote(listener: (state: RemotePlaybackState | undefined) => void): () => void {
+        return this.subscribe(() => listener(this.remoteState()));
+    }
+
+    remoteControl(name: RemoteControlName, position?: number): Promise<RemoteControlOutcome> {
+        const state = this.remoteState();
+        if (state?.sessionId === undefined) return Promise.resolve({ status: "rejected", error: "no_active_session" });
+        return this.handleRemoteControlCommand({
+            type: "command", commandId: `remote-${this.newId()}`, sessionId: state.sessionId, name,
+            reason: undefined, issuedByKind: undefined, deadlineMs: undefined,
+            payload: position === undefined ? {} : { position },
+        });
+    }
+
+    async remoteStop(): Promise<RemoteStopOutcome> {
+        const attempt = this.active();
+        const session = attempt?.session;
+        if (attempt === undefined || session === undefined) return { accepted: false, sessionId: session?.id, positionSeconds: undefined };
+        const positionSeconds = this.reportPosition(attempt);
+        // Closing first keeps progress and recovery from touching the session while its stop is out.
+        this.cancelOwnedSleepTimer();
+        this.endedByServer(attempt, "stop");
+        try {
+            await attempt.replacing;
+            await attempt.release;
+            // Nothing was sent when the Profile closed first.
+            return { accepted: attempt.release !== undefined, sessionId: session.id, positionSeconds };
+        } catch {
+            return { accepted: false, sessionId: session.id, positionSeconds };
+        }
+    }
+
+    async remoteAbandon(playbackAttemptId: string): Promise<boolean> {
+        const attempt = this.remoteAttempt;
+        if (attempt === undefined || attempt.request.remotePlaybackAttemptId !== playbackAttemptId) return true;
+        if (this.attempt === attempt) this.closePlayback("back");
+        if (attempt.session === undefined) await attempt.startup;
+        try {
+            await attempt.replacing;
+            await attempt.release;
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     subscribe(listener: (view: PlaybackView) => void): () => void {
@@ -1732,6 +1862,8 @@ export class PlaybackController implements PlayerControls {
         let watch: PreparedChannelFile | undefined;
         let requestedFile: string | undefined;
         let decision: PlaybackDecision;
+        let startSent = false;
+        let startAnswer: unknown;
         const trace = attempt.trace;
         try {
             enterStage(trace, "capabilities");
@@ -1829,15 +1961,17 @@ export class PlaybackController implements PlayerControls {
                     start_position: Math.max(0, Math.min(request.tvResume?.position ?? Infinity, scheduledAtStart + (version?.offset ?? 0))),
                 } : request.startSeconds === undefined ? {} : { start_position: request.startSeconds }),
                 ...(request.audioTrackId === undefined ? {} : { audio_track_id: request.audioTrackId }),
-                ...(request.tvResume?.subtitle ? { subtitle_track_id: request.tvResume.subtitle } : subtitleStart(request)),
+                ...(request.tvResume?.subtitle ? { subtitle_track_id: request.tvResume.subtitle } : request.subtitleTrackId ? { subtitle_track_id: request.subtitleTrackId } : subtitleStart(request)),
                 ...(request.allowAlternateVersions === undefined ? {} : { allow_alternate_versions: request.allowAlternateVersions }),
                 ...this.reportedPlayback(attempt),
             };
             // A sent start can still allocate a session after the viewer leaves.
             const send = (start: StartPlaybackBody) => {
+                startSent = true;
+                // Once the player closed, resend() reports every refusal as an abort. The server's own answer says whether a stream may exist.
                 const pending = this.resend(attempt, () => session.call({
                     ...operations.startPlayback(start), profileScoped: true, signal: attempt.signal,
-                }));
+                }).catch((error: unknown) => { startAnswer = error; throw error; }));
                 if (load) load.start = { decision: pending, id: start.playback_attempt_id };
                 return pending;
             };
@@ -1856,7 +1990,7 @@ export class PlaybackController implements PlayerControls {
             }
             if (!attempt.live) {
                 if (!channel && decision.outcome === "playable") {
-                    void this.stopSession(attempt, new PlaybackSession(decision.sessionId, playbackAttemptId)).catch(() => undefined);
+                    this.release(attempt, new PlaybackSession(decision.sessionId, playbackAttemptId));
                 }
                 return;
             }
@@ -1870,6 +2004,7 @@ export class PlaybackController implements PlayerControls {
             }
         } catch (error) {
             noteApiError(trace, error);
+            if (startSent && mayHoldStream(startAnswer ?? error)) this.awaitRelease(attempt, Promise.reject(error));
             if (attempt.live) {
                 this.fail(attempt, startFailure(error), false);
             }
@@ -1920,6 +2055,8 @@ export class PlaybackController implements PlayerControls {
             if (!file) return this.adopt(attempt, plan, decision.serverFeatures);
             return attempt.subtitles.resolveInitialSubtitles(plan, decision.serverFeatures, file);
         }
+        // The server already chose the track the start named.
+        if (attempt.request.subtitleTrackId !== undefined && attempt.request.subtitleTrackId === decision.plan.subtitle.trackId) return this.adopt(attempt, decision.plan, decision.serverFeatures);
         await attempt.subtitles.resolveInitialSubtitles(decision.plan, decision.serverFeatures);
     }
 
@@ -3158,9 +3295,18 @@ export class PlaybackController implements PlayerControls {
         if (this.deps.channel) {
             if (active || pending || attempt.channelLoad?.start) this.deps.channel.releasing = this.releaseChannel(attempt, active, pending);
         } else {
-            if (pending) void this.stopSession(attempt, pending).catch(() => undefined);
-            if (active) void this.stopSession(attempt, active).catch(() => undefined);
+            if (pending) this.release(attempt, pending);
+            if (active) this.release(attempt, active);
         }
+    }
+
+    private release(attempt: Attempt, session: PlaybackSession): void {
+        this.awaitRelease(attempt, this.stopSession(attempt, session));
+    }
+
+    private awaitRelease(attempt: Attempt, stop: Promise<void>): void {
+        attempt.release = Promise.all([attempt.release, stop]);
+        attempt.release.catch(() => undefined);
     }
 
     private fail(attempt: Attempt, error: PlaybackError, stopSession: boolean): void {
@@ -3513,6 +3659,8 @@ export class PlaybackController implements PlayerControls {
             return;
         }
         beginReconnectAttempt(attempt.trace);
+        let settled = (): void => undefined;
+        attempt.replacing = new Promise(resolve => { settled = resolve; });
         try {
             const start = attempt.replacementStart ??= { body: this.replacementBody(attempt), session: undefined };
             const pending = this.deps.session.call({ ...operations.startPlayback(start.body), profileScoped: true, signal: attempt.signal });
@@ -3530,7 +3678,7 @@ export class PlaybackController implements PlayerControls {
             }
             const replacement = start.session ?? new PlaybackSession(decision.sessionId, start.body.playback_attempt_id);
             if (!attempt.live) {
-                if (!this.deps.channel) void this.stopSession(attempt, replacement).catch(() => undefined);
+                if (!this.deps.channel) this.release(attempt, replacement);
                 return;
             }
             if (!current()) {
@@ -3551,6 +3699,7 @@ export class PlaybackController implements PlayerControls {
             attempt.bufferingQuality.newAttempt();
             this.adopt(attempt, decision.plan, decision.serverFeatures);
         } catch (error) {
+            if (!attempt.live && mayHoldStream(error)) this.awaitRelease(attempt, Promise.reject(error));
             if (!current()) {
                 return;
             }
@@ -3560,6 +3709,8 @@ export class PlaybackController implements PlayerControls {
             const verdict = recoveryVerdict(error, "start");
             recordReconnectError(attempt.trace, error, verdict);
             await this.applyVerdict(attempt, verdict);
+        } finally {
+            settled();
         }
     }
 
@@ -4004,6 +4155,19 @@ export class PlaybackController implements PlayerControls {
     private flushPendingRect(attempt: Attempt): void {
         if (attempt.rectPending && !attempt.busy && this.canApplyDisplayRect(attempt)) {
             this.paintRect(attempt);
+        }
+    }
+
+    /** AVPlay's callback comes twice a second, too coarse for a phone that plays in step. Its clock was good to 10 ms on an S95C. */
+    private positionNow(attempt: Attempt): number {
+        const reported = this.reportPosition(attempt);
+        if (attempt.plan === undefined || attempt.paused || attempt.busy || attempt.buffering || attempt.hidden || this.transport.seeking !== undefined || reported !== attempt.sourceSeconds) return reported;
+        try {
+            const seconds = this.deps.avplay.getCurrentTime() / 1000 + attempt.plan.timeline.timelineOffsetSeconds;
+            // Anything further off than a missed callback or two is a load or a seek, whose own position counts.
+            return Math.abs(seconds - reported) < 2 ? Math.max(0, seconds - OUTPUT_DELAY_SECONDS) : reported;
+        } catch {
+            return reported;
         }
     }
 
