@@ -75,7 +75,8 @@ async function readAhead(tv: Tv): Promise<void> {
         const now = tv.fake.requests.length;
         still = now === before && tv.pendingReplies === 0 ? still + 1 : 0;
         before = now;
-        await afterPaint(tv);
+        // Real time: the TV's clock stands still here.
+        await new Promise<void>(done => { setTimeout(done, 30); });
         return still >= 5 && tv.fake.requests.some(request => request.path.startsWith("/catalog/query"));
     }, "libraries read ahead");
 }
