@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.26.1] - 2026-12-31
+
+### Fixes
+
+- **Updates**: Match the update and exit popups to Auger's other dialogs ([#1397](https://github.com/threadalus/Auger-Tizen/pull/1397), [`ba154f00`](https://github.com/threadalus/Auger-Tizen/commit/ba154f00))
+
 ## [1.26.0] - 2026-12-31
 
 ### Features
