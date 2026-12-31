@@ -19,6 +19,8 @@ after(async () => { await browser.close(); });
 
 const BACK = 10009;
 const CARD = '[data-section="recent/12"] [data-focus="movie:m0004"]';
+/** The remote rests on the first card before a test changes its title; leaving it forgets what was read ahead. */
+const OTHER_CARD = '[data-section="recent/12"] [data-focus="movie:m0005"]';
 const text = (key: Parameters<typeof translate>[0], language: string, args?: Parameters<typeof translate>[1]): string => translate(key, args, language);
 
 async function inLanguage(language: string, prepare: (page: Page) => Promise<void>, body: (tv: Tv, catalog: FakeHome) => Promise<void>, fileFirst = true): Promise<void> {
@@ -70,6 +72,7 @@ for (const language of ["de", "ar"]) {
     test(`a missing title reads Apple's Not found page in ${language}, with Go Back first`, async () => {
         await inLanguage(language, async () => undefined, async (tv, catalog) => {
             catalog.removed.add("movie:m0004");
+            await tv.page.locator(OTHER_CARD).focus();
             await tv.page.locator(CARD).click();
             await tv.page.locator('[data-view="item:failed"]').waitFor();
             assert.deepEqual(await errorPage(tv), { headline: text("shell.errorView.notFound", language), message: text("shell.error.notFound", language), buttons: [GO_BACK(language), TRY_AGAIN(language)] });
@@ -82,6 +85,7 @@ for (const language of ["de", "ar"]) {
         const refusal = { type: `${PROBLEM_BASE}permission_denied`, title: "Forbidden", status: 403, detail: "This title is not available to this profile." };
         await inLanguage(language, async () => undefined, async tv => {
             await tv.page.route("**/api/v2/catalog/items/movie%3Am0004**", route => route.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify(refusal) }));
+            await tv.page.locator(OTHER_CARD).focus();
             await tv.page.locator(CARD).click();
             await tv.page.locator('[data-view="item:failed"]').waitFor();
             assert.deepEqual(await errorPage(tv), {
@@ -120,6 +124,7 @@ test("an error page drawn in English is drawn again in German when the file land
     const held = new Promise<void>(resolve => { release = resolve; });
     await inLanguage("de", async page => { await page.route("**/tv/catalog/de.js", async route => { await held; await route.fallback(); }); }, async (tv, catalog) => {
         catalog.removed.add("movie:m0004");
+        await tv.page.locator(OTHER_CARD).focus();
         await tv.page.locator(CARD).click();
         await tv.page.locator('[data-view="item:failed"]').waitFor();
         assert.equal((await errorPage(tv)).headline, "Not found", "English until the file lands");

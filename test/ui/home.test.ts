@@ -991,7 +991,9 @@ journey("Home marquee headlines episodes with their series and shows rating, met
     await tv.eventually(async () => await layer.locator(".skyline-detail-line").textContent() === "Aired Mar 12, 2026 · Pedro Pascal, Bella Ramsey, Anna Torv", "rested detail line");
     assert.equal(await layer.locator(".skyline-badges > *").count(), 0);
     assert.equal(detailReads(tv).filter(id => id === "movie:m0005").length, 1, "the uncached card is read once after it rests");
-    assert.equal(tv.fake.requests.length, requests + 1);
+    // Besides it, only the cards the remote rested on are read ahead for their pages: the episode's series with its seasons, and the movie.
+    const ahead = /^\/catalog\/(items\/(series:s1|movie:m0001|movie:m0005)|series\/series:s1\/seasons)\?/;
+    assert.deepEqual(tv.fake.requests.slice(requests).map(request => decodeURIComponent(request.path)).filter(path => !ahead.test(path)), []);
 }, catalog => { enrichHome(catalog, heroFields); enrichDetails(catalog, detailFields); });
 
 // #401: TVFocusMarquee at silo-apple 85679e7. Text follows focus at once; the backdrop rests 150 ms, a row scroll holds
@@ -2884,6 +2886,30 @@ journey("Back from a title puts the same Home rows back, with focus where it was
     assert.deepEqual(await look(), before, "every row stands where it stood");
     await tv.eventually(async () => await tv.page.locator(".feed-rows-far").count() === 0, "rows that rested are drawn again");
     assert.deepEqual(await look(), before);
+});
+
+journey("a title the remote rested on opens on its page at once and is not read twice", async tv => {
+    const card = tv.page.locator(".skyline-content .browse-card[data-focus^='movie:']").first();
+    const id = await card.getAttribute("data-focus");
+    // Home reads the focused title for its header too, so only what the opening adds is counted.
+    const reads = (): string[] => tv.fake.requests.map(request => request.path).filter(path => path.startsWith(`/catalog/items/${encodeURIComponent(id!)}?`));
+    await card.focus();
+    await tv.jump(1000);
+    await tv.eventually(async () => reads().length > 0 && tv.pendingReplies === 0, "the title is read ahead");
+    await afterPaint(tv);
+    const before = reads().length;
+    const views = await tv.page.evaluate(() => {
+        const seen: (string | undefined)[] = [];
+        const root = document.querySelector<HTMLElement>(".browse")!;
+        const watch = new MutationObserver(() => { seen.push(root.dataset.view); });
+        watch.observe(root, { attributes: true, attributeFilter: ["data-view"] });
+        (document.activeElement as HTMLElement).click();
+        return new Promise<(string | undefined)[]>(done => { requestAnimationFrame(() => { done([...seen, root.dataset.view]); }); });
+    });
+    assert.ok(views.every(view => view !== "item:loading"), `no loading page: ${views.join(", ")}`);
+    assert.equal(views.at(-1), `item:${id}`);
+    await afterPaint(tv);
+    assert.equal(reads().length, before, "the page shown is the one read ahead");
 });
 
 journey("a library read while Home rests opens on its rows at once and is not read twice", async tv => {

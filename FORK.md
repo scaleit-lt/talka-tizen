@@ -31,3 +31,4 @@ What is different, all with Performance Mode off and the look unchanged:
 - An answer in which only the artwork signatures are new keeps the cards on screen (`src/ui/steadyRows.ts`).
 - The copy of a page that fades out holds only the cards that were on screen (`copyShown` in `src/ui/browseFocus.ts`).
 - Settings > Support & About > Record Freezes, off by default (`src/freezeLog.ts`): the TV's own measure of where the app stood still. Nothing is sent.
+- `src/ui/titleAhead.ts`: a title is read while the remote rests on its card, so its page opens full. The page is also drawn once on opening instead of twice.

@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import type { Browser } from "playwright";
 import { FakeDetails } from "../native/support/fakeDetails.ts";
 import { problem, type Reply } from "../native/support/fakeSilo.ts";
-import { afterPaint, homeDetailsRead, jumpUntil, suiteBrowser, openTv, type Tv } from "./support/tv.ts";
+import { afterPaint, homeDetailsRead, titleRested, jumpUntil, suiteBrowser, openTv, type Tv } from "./support/tv.ts";
 
 const browser = suiteBrowser();
 after(async () => { await browser.close(); });
@@ -68,6 +68,7 @@ async function start(tv: Tv, catalog = new HomeMenuFake()): Promise<HomeMenuFake
     await homeDetailsRead(tv);
     // A late Home answer repaints the rows and swaps the card the test is about to hold; no test holds a reply before this returns.
     await tv.eventually(async () => tv.pendingReplies === 0, "Home reads answered");
+    await titleRested(tv);
     await afterPaint(tv);
     return catalog;
 }

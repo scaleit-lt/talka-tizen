@@ -289,11 +289,12 @@ for (const size of ["compact", "standard", "large"] as const) railTest(`Down int
     assert.equal(await tv.focused(), "movie:m0001", "on the film on screen");
     assert.ok(Math.abs(landed.heading - (321 - growth / 2)) <= 2, `heading ${landed.heading} target ${321 - growth / 2}`);
     // onChange(of: focusedPosterRailId) fires once per rail entry; moving along the row does not scroll again or fetch.
-    const reads = tv.fake.requests.length;
+    const others = (): number => tv.fake.requests.filter(request => !request.path.startsWith("/catalog/items/movie%3Am0002?")).length;
+    const reads = others();
     await tv.remote(39); await tv.jump(500);
     assert.equal(await tv.focused(), "movie:m0002");
     assert.equal((await boxSetPlace(tv)).scroll, landed.scroll);
-    assert.equal(tv.fake.requests.length, reads, "horizontal focus does not fetch");
+    assert.equal(others(), reads, "horizontal focus fetches nothing but the title it rests on, for its page");
     // Up from Related enters the box set again and takes the same centred place.
     await tv.remote(40); await tv.jump(500);
     await tv.remote(38); await tv.jump(500);

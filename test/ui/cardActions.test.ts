@@ -8,7 +8,7 @@ import { registerSourceCatalogs } from "../native/support/catalogs.ts";
 import { FakeDetails } from "../native/support/fakeDetails.ts";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
 import { problem } from "../native/support/fakeSilo.ts";
-import { afterPaint, homeDetailsRead, suiteBrowser, openTv, pauseTvClock, type Tv } from "./support/tv.ts";
+import { afterPaint, homeDetailsRead, titleRested, suiteBrowser, openTv, pauseTvClock, type Tv } from "./support/tv.ts";
 
 registerSourceCatalogs();
 
@@ -30,6 +30,7 @@ async function start(tv: Tv, rows = true): Promise<FakeDetails> {
     await homeDetailsRead(tv);
     // A late Home answer repaints the rows and swaps the card node a test is about to hold or measure.
     await tv.eventually(async () => tv.pendingReplies <= tv.fake.heldReplies, "Home reads answered");
+    await titleRested(tv);
     await afterPaint(tv);
     return catalog;
 }

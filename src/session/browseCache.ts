@@ -234,8 +234,18 @@ export class BrowseCache {
         live.delete(this);
     }
 
+    /** Fork: how often answers were dropped because they may be out of date. */
+    changes = 0;
+
+    /** Fork: whether an answer to this request is held. */
+    has(spec: RequestSpec<unknown>): boolean {
+        const key = cacheKey(spec);
+        return key !== undefined && this.entries.has(key);
+    }
+
     invalidate(): void {
         if (this.closed) return;
+        this.changes++;
         this.snapshots.clear();
         this.refusals.clear();
         this.siblingRefusals.clear();
@@ -252,6 +262,7 @@ export class BrowseCache {
 
     private discardThrough(specs: readonly RequestSpec<unknown>[], token: number): void {
         if (this.closed) return;
+        this.changes++;
         let changed = false;
         for (const spec of specs) {
             const key = cacheKey(spec);

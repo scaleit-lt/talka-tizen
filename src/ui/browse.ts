@@ -92,6 +92,7 @@ import { readSectionCatalog, type SectionSnapshot } from "./sectionCatalogState.
 import { activeFacetCount, BrowsePrefs, browseQuery, DEFAULT_FILTER, withValidSort } from "./libraryBrowse.ts";
 import { finishCalmWork, rowsStill, whenCalm } from "./artworkQueue.ts";
 import { steadyRows } from "./steadyRows.ts";
+import { TitleAhead } from "./titleAhead.ts";
 import { paceSnapshots } from "../session/browseCache.ts";
 import { stopFeed, waitForFeedEnd } from "./catalogFeed.ts";
 import { BROWSE_PAGE_SIZE, leavePanel } from "./libraryBrowseViews.ts";
@@ -358,7 +359,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let shownOverlays: CardOverlayPrefs | undefined = presentation.cardOverlays;
     let episodeSpoilers: EpisodeSpoilerPreferences | undefined;
     const previews = new WeakMap<Route, () => void>();
-    const context: ViewContext = { baseUrl: server.server.http.base.baseUrl, ownerName: creator => creator === undefined || creator === session.activeProfile?.id ? undefined : ownerNames?.get(creator), titleArt: () => presentation.showsTitleArt, cardOverlays: () => presentation.cardOverlays, posterScale: () => presentation.posterScale, spoilers: () => episodeSpoilers?.settings ?? { hidesImages: false, hidesOverviews: false }, savedFileOverlay: card => homeDetails.savedFile(card)?.overlay, open: (destination) => open(destination), preview: (card, row, continuing, featured, title) => {
+    const context: ViewContext = { baseUrl: server.server.http.base.baseUrl, ownerName: creator => creator === undefined || creator === session.activeProfile?.id ? undefined : ownerNames?.get(creator), titleArt: () => presentation.showsTitleArt, cardOverlays: () => presentation.cardOverlays, posterScale: () => presentation.posterScale, spoilers: () => episodeSpoilers?.settings ?? { hidesImages: false, hidesOverviews: false }, savedFileOverlay: card => homeDetails.savedFile(card)?.overlay, open: (destination) => open(destination), rest: destination => { if (destination.kind === "item") restOnTitle(destination.id); else titleAhead.drop(); }, preview: (card, row, continuing, featured, title) => {
         const current = top();
         const preview = (): void => {
             // The read is armed first, so a row change the marquee reports during preview starts this card's read.
@@ -666,7 +667,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     // A key acts on the screen the last answers drew, as it did when each answer repainted at once.
     // A pointer press does not: repainting between its down and up would drop the click.
     const recordKey = (): void => { flushDetailsPaint(); recordInput(); };
-    const recordFocus = (): void => { interactions++; };
+    const recordFocus = (event: FocusEvent): void => {
+        interactions++;
+        if (!(event.target instanceof Element && event.target.classList.contains("browse-card"))) titleAhead.leave();
+    };
     document.addEventListener("keydown", recordKey, true);
     document.addEventListener("pointerdown", recordInput, true);
     document.addEventListener("focus", recordFocus, true);
@@ -1209,6 +1213,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
 
     /** Browse routes whose read in flight is a next page, not a full re-read. */
     const browseAppends = new WeakSet<Route>();
+    /** Fork: the route whose answer is being taken in. It is drawn right after, so what its parts report meanwhile needs no drawing of its own. */
+    let applying: Route | undefined;
     /** Runs one read for the top route; an answer for a route or query no longer shown is dropped. */
     const load = <T>(current: Route, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => FocusTarget | void, quiet = false, onSettled?: () => void, alreadyShown?: () => boolean): void => {
         readStamps.set(current, notInterestedStore.stamp());
@@ -1233,7 +1239,9 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 slot.finish();
                 current.failure = undefined;
                 current.stale = false;
-                const focus = apply(value);
+                applying = current;
+                let focus: FocusTarget | void;
+                try { focus = apply(value); } finally { applying = undefined; }
                 if (top() === current) {
                     const enterContent = enterResults && inputRevision === entryRevision;
                     const lateCalendarContext = (current.kind === "item" && current.seriesContext !== undefined) || (current.kind === "season" && current.episodeId !== undefined);
@@ -1320,6 +1328,20 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
 
     const read = <T>(spec: RequestSpec<T>, signal: AbortSignal, sibling?: RequestSpec<unknown>): Promise<T> =>
         cache.read({ ...spec, signal }, request => session.call({ ...request, profileScoped: true }), sibling);
+    /** Fork: see TitleAhead. */
+    const titleAhead = new TitleAhead(clock, spec => session.call({ ...spec, profileScoped: true }), () => cache.changes,
+        () => !(torn || playing || foreground.busy() || cardActions.active || settingsScreen !== undefined || document.hidden));
+    const restOnTitle = (id: string): void => {
+        // A title seen before opens from what is kept of it.
+        if (cache.has(operations.getCatalogItem(id))) { titleAhead.drop(); return; }
+        titleAhead.rest(id, () => operations.getCatalogItem(id, detailArtworkQuery(imageCapability, window.devicePixelRatio)), body => {
+            const { type } = operations.getCatalogItem(id).decode(body);
+            return type === "series" ? operations.listSeriesSeasons(id) : undefined;
+        });
+    };
+    /** `read` for a title being opened. */
+    const readTitle = <T>(spec: RequestSpec<T>, signal: AbortSignal, sibling?: RequestSpec<unknown>): Promise<T> =>
+        cache.read({ ...spec, signal }, request => titleAhead.read(request, missing => session.call({ ...missing, profileScoped: true })), sibling);
     const routeOffline = (current: Route): boolean => {
         if ((current.kind === "item" || current.kind === "season" || current.kind === "audiobook") && current.data?.details?.offline === true) return true;
         const specs = current.kind === "home" ? [operations.listHomeSections(), operations.listUserLibraries(), operations.hiddenLibraries()]
@@ -1709,7 +1731,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     // Every other title waits until the marquee has rested (TVFocusMarquee.loadEnrichment).
     const savedFilesKey = `silo.savedFiles:${JSON.stringify([server.server.serverId, session.activeProfile.id])}`;
     const savedFiles: KeptFilesStore = { read: () => options.publicStorage?.getItem(savedFilesKey) ?? null, write: value => options.publicStorage?.setItem(savedFilesKey, value) };
-    const homeDetails = new HomeEnrichment((spec, signal) => session.call({ ...spec, signal, profileScoped: true }), id => { if (!torn) shell.refreshDetails(id); }, () => {
+    const homeDetails = new HomeEnrichment((spec, signal) => titleAhead.share(spec) ?? session.call({ ...spec, signal, profileScoped: true }), id => { if (!torn) shell.refreshDetails(id); }, () => {
         // Continue Watching cards redraw once with saved-file badges, keeping focus where it is.
         const current = top();
         if (!torn && !playing && current !== undefined && (current.kind === "home" || isSectionRoute(current) || current.kind === "libraryResults" || (current.kind === "library" && current.discovery?.mode === "Recommended")) && presentation.cardOverlays !== undefined) {
@@ -1758,7 +1780,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if ((current.kind === "item" || current.kind === "season" || current.kind === "audiobook") && current.data?.details?.changes.get("watched")?.pending) {
             invalidateWatched(current, current.data.details.detail);
         }
-        if (top() !== current) return;
+        if (top() !== current || (applying === current && returnKey === undefined)) return;
         if (returnKey !== undefined || interactions !== renderedInteractions) { paintDetails(current, returnKey); return; }
         if (detailsPaint !== undefined) cancelAnimationFrame(detailsPaint.frame);
         detailsPaint = { current, frame: requestAnimationFrame(flushDetailsPaint) };
@@ -2073,7 +2095,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let aheadReads: AbortController | undefined;
     let cancelAhead = (): void => undefined;
     const aheadKey = (library: UserLibrary): string => `${library.id}:${library.type}`;
-    const dropAhead = (): void => { aheadReads?.abort(); aheadReads = undefined; cancelAhead(); aheadPages.clear(); aheadGrids.clear(); aheadFilters.clear(); };
+    const dropAhead = (): void => { aheadReads?.abort(); aheadReads = undefined; cancelAhead(); titleAhead.drop(); aheadPages.clear(); aheadGrids.clear(); aheadFilters.clear(); };
     const readAhead = (): void => {
         cancelAhead();
         aheadReads?.abort();
@@ -2374,12 +2396,14 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 if (current.data?.details === undefined) stopDetails();
                 const watchedRevision = current.data?.details?.watchedRevision;
                 const ratingRevision = current.data?.details?.ratingRevision;
+                const answer = current.data === undefined ? readTitle : read;
+                titleAhead.opening(current.id);
                 load(current, async (signal) => {
                     // Slots follow response fields: backdrop_width also sizes a still returned in backdrop_url.
                     const artwork = detailArtworkQuery(imageCapability, window.devicePixelRatio);
                     const item = operations.getCatalogItem(current.id, artwork);
-                    const detail = await read(item, signal, operations.listSeriesSeasons(current.id));
-                    const seasons = detail.type === "series" ? await read(operations.listSeriesSeasons(detail.id), signal, item) : [];
+                    const detail = await answer(item, signal, operations.listSeriesSeasons(current.id));
+                    const seasons = detail.type === "series" ? await answer(operations.listSeriesSeasons(detail.id), signal, item) : [];
                     const episodeId = current.seriesContext?.episodeId;
                     const episode = detail.type === "series" && current.seriesContext?.seasonNumber === undefined && episodeId !== undefined
                         ? await read(operations.getCatalogItem(episodeId), signal).catch((error: unknown) => { if (error instanceof ApiError && error.status === 404) return undefined; throw error; }) : undefined;
@@ -2683,6 +2707,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const replaceTop = (next: Route): void => { browseStack.replaceTop(next); };
 
     const showRoute = (current: Route, focus: FocusTarget | undefined, arrival: Arrival = "push"): void => {
+        titleAhead.arrive(current.kind === "item" ? current.id : undefined);
         if (current.kind === "libraryResults") startPlacement(current);
         if (current === home && pendingHomeRefusal !== undefined && !isHomeOverlayOpen()) {
             const refusal = pendingHomeRefusal;
@@ -2733,6 +2758,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         requests.setVisible(current.kind === "requests" ? current.page : undefined);
         syncHomeRealtime();
         homeDetails.suspend();
+        // Fork: with its answers here the page is drawn once, full, by the load below.
+        if (current.kind === "item" && current.data === undefined && current.seriesContext === undefined && focus === undefined && titleAhead.holds(current.id)) { loadRoute(current, false); return; }
         render(focus);
         if (current.kind === "live") {
             enterLiveAt = current.live.loaded || focus ? undefined : inputRevision;
@@ -2876,6 +2903,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (isPersonalCollection(current)) { stopFeed(current); foreground.abort(); }
         stopDetails();
         playing = true;
+        titleAhead.drop();
         syncHomeRealtime();
         // Theme audio is gone before the player opens AVPlay.
         syncThemeMusic();
@@ -2903,6 +2931,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         host.stop();
         container.hidden = true;
         playing = true;
+        titleAhead.drop();
         syncHomeRealtime();
         syncThemeMusic();
         open(() => {
@@ -3627,7 +3656,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 const current = top();
                 if (current !== undefined) current.focus = host.focused();
                 stopDetails();
-                playing = true;
+                        playing = true;
+        titleAhead.drop();
                 syncHomeRealtime();
                 syncThemeMusic();
                 cancelCalendarDay();
