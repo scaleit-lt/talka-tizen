@@ -421,7 +421,8 @@ export async function titleRested(tv: Tv): Promise<void> {
     await tv.jump(TITLE_REST_MS);
     let seen = -1, still = 0;
     await tv.eventually(async () => {
-        await afterPaint(tv);
+        // Real time: a test may have stopped the TV's clock, and its frames with it.
+        await new Promise<void>(done => { setTimeout(done, 40); });
         const now = tv.fake.requests.length;
         still = now === seen && tv.pendingReplies <= tv.fake.heldReplies ? still + 1 : 0;
         seen = now;
