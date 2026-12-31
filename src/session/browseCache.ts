@@ -117,6 +117,15 @@ function readArtwork(keyManager: TizenKeyManager | undefined, identity: string):
     return found;
 }
 
+type Pace = (write: () => void) => void;
+let pace: Pace = write => { write(); };
+
+/**
+ * Fork: when a changed snapshot is written. Writing Home's copy to the TV's storage, and its artwork to the protected store, holds up the
+ * whole interface, so the browse screen moves it to a moment without a key press. Removing something refused or signed out never waits.
+ */
+export function paceSnapshots(next: Pace | undefined): void { pace = next ?? (write => { write(); }); }
+
 /** One active authority owns memory and optional snapshots; no expiry, like Apple. */
 export class BrowseCache {
     private readonly storage: PublicStorage | undefined;
@@ -169,7 +178,8 @@ export class BrowseCache {
                 });
                 storage?.setItem(STORAGE_KEY, JSON.stringify({ scope: identity, entries: entries.map(([key, text]) => [key, text]) }));
                 artwork = entries.filter(([, , art]) => art !== undefined).map(([key, text, art]) => [key, hash(text), art]);
-            } catch { removeSnapshots(storage, undefined, keyManager); this.artworkSaved = undefined; return; }
+            } catch { removeSnapshots(storage, undefined, keyManager); this.artworkSaved = undefined; this.owed = true; return; }
+            this.owed = false;
             this.saveArtwork(storage === undefined ? undefined : keyManager, artwork.length === 0 ? "" : JSON.stringify({ scope: identity, entries: artwork }));
         };
         live.add(this);
@@ -177,6 +187,15 @@ export class BrowseCache {
         if (signal.aborted) close(); else signal.addEventListener("abort", close, { once: true });
     }
     private readonly persist: () => void;
+    private writing = false;
+    /** A write that failed, or artwork the protected store refused: the next answer tries again even when it changed nothing. */
+    private owed = false;
+
+    private persistSoon(): void {
+        if (this.writing) return;
+        this.writing = true;
+        pace(() => { this.writing = false; if (!this.closed) this.persist(); });
+    }
 
     /**
      * KeyManager refuses to save over an alias, so the old record goes first. One save per owner runs at
@@ -194,7 +213,7 @@ export class BrowseCache {
             // A save that outlived its authority or its snapshot must not leave artwork behind. A failed
             // save wrote nothing, and the alias may now hold the next owner's record.
             if (saved && (this.closed || this.artworkSaved !== record)) removeArtwork(keyManager);
-            if (!saved && this.artworkSaved === record) this.artworkSaved = undefined;
+            if (!saved && this.artworkSaved === record) { this.artworkSaved = undefined; this.owed = true; }
             if (!this.closed && this.artworkQueued) { this.artworkQueued = false; this.persist(); }
         };
         try { keyManager.saveData(ARTWORK_ALIAS, record, null, () => done(true), () => done(false)); }
@@ -336,8 +355,10 @@ export class BrowseCache {
 
     private store(key: string, raw: unknown): void {
         const value = JSON.stringify(clean(raw, true));
+        // Only Home, For You and the library list are written down: a title that was read changes nothing on disk.
+        let changed = this.owed || (persistent(key) && this.entries.get(key) !== value);
         this.entries.delete(key);
-        if (value.length * 2 > MAX_BYTES / 2) return;
+        if (value.length * 2 > MAX_BYTES / 2) { if (changed) this.persistSoon(); return; }
         this.entries.set(key, value);
         const details = [...this.entries.keys()].filter(key => key.startsWith("/catalog/"));
         while (details.length > MAX_DETAIL_ENTRIES) { const oldest = details.shift(); if (oldest !== undefined) this.entries.delete(oldest); }
@@ -345,8 +366,9 @@ export class BrowseCache {
             const oldest = this.entries.keys().next().value;
             if (oldest === undefined) break;
             this.entries.delete(oldest);
+            changed ||= persistent(oldest);
         }
-        this.persist();
+        if (changed) this.persistSoon();
     }
 }
 

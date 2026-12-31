@@ -76,7 +76,7 @@ for (const full of [true, false]) test(`Settings inventory on a ${full ? "fully 
         playback: full ? [...playback, "buffering-mode", "learned-limit", "connection-speed", "audio", "next-episode", "skip-intros", "skip-recaps", "skip-credits", "still-watching", ...video, "hdr", "reset-playback"] : [...playback, "audio", "still-watching"],
         subtitles: full ? subtitles : [],
         accountServer: ["manage-servers"],
-        supportAbout: ["send-diagnostics", "share-diagnostics", "auto-diagnostics", "clear-diagnostics", "privacy", "acknowledgements"],
+        supportAbout: ["send-diagnostics", "share-diagnostics", "auto-diagnostics", "clear-diagnostics", "freeze-log", "privacy", "acknowledgements"],
     };
     try {
         if (full) {
@@ -3107,5 +3107,42 @@ test("Subtitles keeps the preview and warning in sight, tracks brightness focus 
         assert.equal(await tv.focused(), "choice:#1e3a5f", "turning the outline on keeps the saved color");
         await tv.remote(10009);
         assert.equal(await tv.focused(), "appearance-textOutlineColor");
+    } finally { await tv.page.context().close(); }
+});
+
+test("Record Freezes is off by default, notes where the screen stood still without naming a title, and forgets it when turned off", async () => {
+    const { tv } = await setup();
+    try {
+        const openSupport = async (): Promise<void> => {
+            await tv.page.locator('[data-focus="profiles"]').click();
+            await tv.page.locator('[data-focus="settings"]').click();
+            await tv.page.locator('[data-focus="supportAbout"]').click();
+        };
+        const leave = async (): Promise<void> => {
+            await tv.eventually(async () => { if (await tv.page.locator('.browse:not([hidden])[data-view="home"]').count() > 0) return true; await tv.remote(10009); return false; }, "Home");
+        };
+        const row = tv.page.getByRole("switch", { name: "Record Freezes", exact: true });
+        const note = tv.page.locator('[data-focus="freeze-log"] + .settings-value');
+        await openSupport();
+        assert.equal(await row.getAttribute("aria-checked"), "false");
+        assert.match(await note.innerText(), /^Turn this on/);
+        await row.click();
+        assert.equal(await row.getAttribute("aria-checked"), "true");
+        assert.match(await note.innerText(), /^Version .+\nNothing over 50 ms yet\./);
+        await leave();
+        // Something slow on a press.
+        await tv.page.evaluate(() => { window.addEventListener("keydown", () => { const end = performance.now() + 160; while (performance.now() < end); }, { once: true }); });
+        await tv.page.locator('[data-view="home"] .browse-card').first().focus();
+        await tv.remote(39);
+        await tv.page.waitForTimeout(400);
+        await openSupport();
+        const text = await note.innerText();
+        assert.match(text, /home: right \(\d+x\): press (1[6-9]\d|[2-9]\d\d) ms, pause \d+ ms · main \d+/);
+        assert.doesNotMatch(text, /Movie 0|movie:/);
+        await row.click();
+        assert.match(await note.innerText(), /^Turn this on/);
+        await row.click();
+        assert.match(await note.innerText(), /Nothing over 50 ms yet\./);
+        assert.deepEqual(tv.console, []);
     } finally { await tv.page.context().close(); }
 });

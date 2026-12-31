@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BrowseCache, browseCache, clearBrowseCache } from "../../src/session/browseCache.ts";
+import { paceSnapshots, BrowseCache, browseCache, clearBrowseCache } from "../../src/session/browseCache.ts";
 import { operations } from "../../src/api/operations.ts";
 import { ApiError } from "../../src/api/errors.ts";
 import type { RequestSpec } from "../../src/api/http.ts";
@@ -177,6 +177,28 @@ const signedHome = {
 const secrets = /secret|sig=|https:|\/api\/v2|artwork/;
 const settled = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
+/** The same Home with one title more, for an answer that has to be written. */
+const changedHome = JSON.parse(JSON.stringify(signedHome).replace(/"title":"([^"]*)"/, '"title":"$1 2"')) as unknown;
+
+test("reading titles, or Home unchanged, writes nothing; a changed Home is written once at a calm moment", async () => {
+    const store = storage(); const keyManager = new FakeKeyManager(); const writes: string[] = [];
+    const counted = { ...store, setItem: (key: string, value: string) => { writes.push(key); store.setItem(key, value); } };
+    const later: (() => void)[] = [];
+    paceSnapshots(write => later.push(write));
+    try {
+        const cache = new BrowseCache(counted, scope, new AbortController().signal, keyManager);
+        const home = async (request: RequestSpec<unknown>): Promise<unknown> => request.decode(signedHome);
+        await cache.read(spec, home); await cache.read(spec, async request => request.decode(changedHome));
+        assert.deepEqual([writes.length, later.length], [0, 1], "nothing is written while the page is in use");
+        later.shift()?.(); await settled();
+        assert.equal(writes.length, 1);
+        await cache.read(spec, async request => request.decode(changedHome));
+        assert.deepEqual([writes.length, later.length], [1, 0]);
+        cache.discard(spec);
+        assert.equal(writes.length, 2, "a refused Home leaves the disk at once");
+    } finally { paceSnapshots(undefined); }
+});
+
 test("a cold start restores snapshot artwork from protected storage, never public storage", async () => {
     const store = storage(); const keyManager = new FakeKeyManager();
     const cache = new BrowseCache(store, scope, new AbortController().signal, keyManager);
@@ -236,9 +258,11 @@ test("artwork is saved again after a public storage failure removed it", async (
     const cache = new BrowseCache(flaky, scope, new AbortController().signal, keyManager);
     const home = async (request: RequestSpec<unknown>): Promise<unknown> => request.decode(signedHome);
     await cache.read(spec, home); await settled();
-    fail = true; await cache.read(spec, home);
+    // An answer that repeats the last one writes nothing, so the failure needs a changed one; the retry then repeats that.
+    const changed = async (request: RequestSpec<unknown>): Promise<unknown> => request.decode(changedHome);
+    fail = true; await cache.read(spec, changed);
     assert.equal(keyManager.items.size, 0);
-    fail = false; await cache.read(spec, home); await settled();
+    fail = false; await cache.read(spec, changed); await settled();
     assert.match(JSON.stringify(new BrowseCache(store, scope, new AbortController().signal, keyManager).peek(spec)), /sig-secret/);
 });
 
@@ -248,7 +272,7 @@ test("a save still pending when public storage fails cannot leave artwork withou
     const cache = new BrowseCache(flaky, scope, new AbortController().signal, keyManager);
     const held = keyManager.holdSaves();
     await cache.read(spec, async request => request.decode(signedHome));
-    fail = true; await cache.read(spec, async request => request.decode(signedHome));
+    fail = true; await cache.read(spec, async request => request.decode(changedHome));
     held.release(); await settled();
     assert.equal(store.values.size, 0);
     assert.equal(keyManager.items.size, 0);

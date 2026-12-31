@@ -4423,6 +4423,12 @@ browseTest("a populated Home changes route without copying every descendant's co
     await showing(tv, "home");
     await tv.eventually(async () => await tv.page.locator('[data-view="home"] [data-section^="shelf-"] .browse-card:not(.skyline-explore)').count() === 120, "populated replacement Home shelves");
     const response = tv.fake.hold("/library/12/sections", true);
+    // What the viewer sees of a page: every card on screen with its title, and where it stands.
+    const seen = (root: string) => tv.page.evaluate(selector => [...document.querySelectorAll<HTMLElement>(`${selector} .browse-card`)].map(node => ({ box: node.getBoundingClientRect(), text: node.innerText, art: node.querySelector(".browse-art, svg") !== null }))
+        .filter(({ box }) => box.right > 0 && box.left < innerWidth && box.bottom > 0 && box.top < innerHeight && box.width > 0)
+        .map(({ box, text, art }) => [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height), text, art]), root);
+    const before = await seen('[data-view="home"]');
+    assert.ok(before.length > 6);
     const reads = await tv.page.evaluate(() => {
         let calls = 0;
         const original = window.getComputedStyle;
@@ -4438,8 +4444,9 @@ browseTest("a populated Home changes route without copying every descendant's co
     await showing(tv, "library:loading");
     const snapshot = tv.page.locator(".skyline-route-outgoing");
     assert.equal(await snapshot.getAttribute("aria-hidden"), "true");
-    assert.equal(await snapshot.locator(".browse-card:not(.skyline-explore)").count(), 120);
-    assert.equal(await snapshot.locator(".skyline-explore").count(), 6);
+    // The copy holds every card that was on screen, where it stood. The others are left out: nobody sees them fade.
+    assert.deepEqual(await seen(".skyline-route-outgoing"), before);
+    assert.ok(await snapshot.locator(".browse-art").count() < 60, "cards out of sight are not built again for the fade");
     assert.equal(await snapshot.locator(".browse-nav, [data-focus]").count(), 0);
     assert.deepEqual(await snapshot.locator(".browse-art").first().evaluate((node) => ({ width: node.clientWidth, height: node.clientHeight })), { width: 176, height: 264 });
     response.release();
