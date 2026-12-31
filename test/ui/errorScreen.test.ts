@@ -7,6 +7,8 @@ import { homeDetailsRead, suiteBrowser, openTv, type Tv } from "./support/tv.ts"
 
 const BACK = 10009;
 const CARD = '[data-section="recent/12"] [data-focus="movie:m0004"]';
+/** The remote rests on the first card before a test changes its title; leaving it forgets what was read ahead. */
+const OTHER_CARD = '[data-section="recent/12"] [data-focus="movie:m0005"]';
 const NOT_FOUND = "We couldn't find what you were looking for. It may have been removed or moved.";
 const SERVER_PROBLEM = { type: "about:blank", title: "Server error", status: 500 };
 /** Apple `shell.error.serverProblem` (ErrorState.humanize for a 5xx). */
@@ -70,6 +72,7 @@ async function assertColumnFocus(tv: Tv, keys: readonly string[]): Promise<void>
 
 journey("a missing title shows Apple's Not found page with Go Back first and Try Again second", async (tv, catalog) => {
     catalog.removed.add("movie:m0004");
+    await tv.page.locator(OTHER_CARD).focus();
     await tv.page.locator(CARD).click();
     await tv.page.locator('[data-view="item:failed"]').waitFor();
     assert.deepEqual(await errorPage(tv), { headline: "Not found", message: NOT_FOUND, buttons: ["Go Back", "Try Again"], title: 0 });
@@ -82,6 +85,7 @@ journey("a missing title shows Apple's Not found page with Go Back first and Try
 
 journey("Try Again on a missing title reads it again and opens it once it returns", async (tv, catalog) => {
     catalog.removed.add("movie:m0004");
+    await tv.page.locator(OTHER_CARD).focus();
     await tv.page.locator(CARD).click();
     await tv.page.locator('[data-view="item:failed"]').waitFor();
     catalog.removed.delete("movie:m0004");
@@ -95,6 +99,7 @@ journey("Try Again on a missing title reads it again and opens it once it return
 
 journey("the remote's Back leaves a Not found page to the card that opened it", async (tv, catalog) => {
     catalog.removed.add("movie:m0004");
+    await tv.page.locator(OTHER_CARD).focus();
     await tv.page.locator(CARD).click();
     await tv.page.locator('[data-view="item:failed"]').waitFor();
     await tv.remote(BACK);
@@ -105,6 +110,7 @@ journey("the remote's Back leaves a Not found page to the card that opened it", 
 journey("a refused title shows Apple's Not allowed page with local permission copy, Go Back and Try Again", async tv => {
     const refusal = { type: `${PROBLEM_BASE}permission_denied`, title: "Forbidden", status: 403, detail: "This title is not available to this profile." };
     await tv.page.route("**/api/v2/catalog/items/movie%3Am0004**", route => route.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify(refusal) }));
+    await tv.page.locator(OTHER_CARD).focus();
     await tv.page.locator(CARD).click();
     await tv.page.locator('[data-view="item:failed"]').waitFor();
     assert.deepEqual(await errorPage(tv), { headline: "Not allowed", message: "You don't have permission to do this. Ask your server admin if you need access.", buttons: ["Go Back", "Try Again"], title: 0 });
@@ -222,6 +228,7 @@ async function assertAppFont(tv: Tv): Promise<void> {
 journey("the Not found and Explore all error pages keep the app's font under the platform's font rule", async (tv, catalog) => {
     await tv.page.addStyleTag({ content: PLATFORM_FONT });
     catalog.removed.add("movie:m0004");
+    await tv.page.locator(OTHER_CARD).focus();
     await tv.page.locator(CARD).click();
     await tv.page.locator('[data-view="item:failed"]').waitFor();
     await assertAppFont(tv);

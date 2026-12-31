@@ -35,6 +35,8 @@ export interface ViewContext {
     /** Resolves relative artwork references. */
     readonly baseUrl: string;
     readonly open: (destination: Destination) => void;
+    /** Fork: the remote is on a card that opens this. */
+    readonly rest?: (destination: Destination) => void;
     /** `title` is false for a card that is no title (a collection), which has no detail for the hero to read. */
     readonly preview?: (card: Card, row: string, continuing?: boolean, featured?: boolean, title?: boolean) => void;
     /** The name of another profile on this login that made a shared collection, for its "by Name" line; undefined for the acting profile, an unknown profile, and while the list is still being read. */
@@ -483,7 +485,7 @@ export function cardItem(card: Card, context: ViewContext): FocusItem | undefine
         element.appendChild(el("span", "browse-card-subtitle", caption.line));
     }
     element.addEventListener("click", () => context.open(destination));
-    element.addEventListener("focus", () => context.preview?.(card, "Browse"));
+    element.addEventListener("focus", () => { context.rest?.(destination); context.preview?.(card, "Browse"); });
     const line = episodeLine(card);
     const play = card.type === "movie" || card.type === "episode" ? () => context.resume?.(card.id, card.title, line) : undefined;
     const sectionRow = context.homeRow !== undefined;

@@ -15,7 +15,7 @@ import { addAlex } from "./support/accounts.ts";
 import { pressPin } from "./support/pin.ts";
 import { selectLibraryMode } from "./support/library.ts";
 import { leavePlayer } from "./support/leavePlayer.ts";
-import { afterPaint, detailReads, homeDetailsRead, jumpUntil, suiteBrowser, openTv, pauseTvClock, readLive, trackReplyBodies, type Tv } from "./support/tv.ts";
+import { afterPaint, detailReads, homeDetailsRead, jumpUntil, suiteBrowser, openTv, pauseTvClock, readLive, trackReplyBodies, type Tv, titleRested } from "./support/tv.ts";
 import { partitionTests } from "./support/uiShards.ts";
 
 const test = partitionTests(import.meta.filename);
@@ -3174,6 +3174,9 @@ appTest("library scope survives a full app remount for the same server and profi
 appTest("the profile menu opens without changing content, stays dismissed after Back and signs out through its owner", async (tv) => {
     await signIn(tv);
     await tv.page.clock.pauseAt(await tv.page.evaluate(() => Date.now() + 1000));
+    // What Home reads ahead while it rests comes first; the menu itself reads nothing.
+    await tv.jump(1600);
+    await titleRested(tv);
     const requests = tv.fake.requests.length;
     await tv.page.locator('[data-focus="profiles"]').focus();
     await tv.jump(249);
