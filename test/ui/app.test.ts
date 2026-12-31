@@ -1956,8 +1956,9 @@ appTest("natural episode EOF offers manual Play Now and Stop returns to origin",
     await tv.page.locator('.skyline-continue[data-focus="episode:s1e12"]').focus();
     await tv.remote(415);
     await prepare(tv);
-    await tv.page.evaluate(() => { window.appHarness.avplay.tick(5399000); window.appHarness.avplay.listener?.onstreamcompleted(); });
+    await tv.page.evaluate(() => { window.appHarness.avplay.tick(7199_000); window.appHarness.avplay.listener?.onstreamcompleted(); });
     await tv.page.getByRole("button", { name: "Next episode", exact: true }).waitFor();
+    assert.equal(await tv.page.locator(".player-alert-notice").isHidden(), true);
     // The heading names the episode as Apple's card does: its code, then its title (#697).
     assert.equal(await tv.page.getByRole("heading", { name: "S1:E3 · Harbor Lights chapter 1.3", exact: true }).count(), 1);
     assert.equal(tv.fake.requests.filter(r => r.path === "/playback/start").length, 1);
@@ -2008,12 +2009,15 @@ for (const reduced of [false, true]) {
         const stop = tv.fake.hold(`/playback/${id}`);
         const deck = tv.fake.hold("/home/sections");
         const deckReads = tv.fake.requests.filter(r => r.path.startsWith("/home/sections")).length;
-        await tv.page.evaluate(() => { window.appHarness.avplay.tick(5399000); window.appHarness.avplay.listener?.onstreamcompleted(); });
+        // Inside the 7200-second plan's natural end, before the 30-second prompt opens over video.
+        await tv.page.evaluate(() => { window.appHarness.avplay.tick(7110_000); window.appHarness.avplay.listener?.onstreamcompleted(); });
         await tv.page.getByText("Finding the next episode", { exact: true }).waitFor();
         assert.equal(await tv.focused(), "back");
         assert.equal(tv.fake.requests.filter(r => r.path.startsWith("/watch/")).length, watchReads, "EOF must wait for STOP before reading the next episode");
         stop.release();
         await tv.page.getByRole("button", { name: "Next episode", exact: true }).waitFor();
+        assert.equal(await tv.page.locator('[data-focus="keep-watching"]').isHidden(), true);
+        assert.equal(await tv.page.locator(".player-alert-notice").isHidden(), true);
         assert.equal(await tv.focused(), "back", "adding a next action must not move surviving focus");
         // The old screen had no background On Deck reads; hold them outside the focus-only assertion.
         await tv.eventually(async () => tv.fake.requests.filter(r => r.path.startsWith("/home/sections")).length > deckReads, "On Deck read");
@@ -2039,6 +2043,42 @@ for (const reduced of [false, true]) {
         assert.equal(tv.fake.requests.filter(r => r.path === "/playback/start").length, 2);
     }, true);
 }
+
+appTest("an early stop warns once for six seconds and focuses a late next episode (#1360)", async (tv, playback, catalog) => {
+    await startEpisode(tv, playback, catalog);
+    await pauseTvClock(tv);
+    const [id] = playback.sessions.keys();
+    assert.ok(id);
+    const stop = tv.fake.hold(`/playback/${id}`);
+    const lookup = tv.fake.hold("/watch/episode%3As1e12");
+    const deck = tv.fake.hold("/home/sections");
+    await tv.page.evaluate(() => {
+        window.appHarness.avplay.tick(600000);
+        window.appHarness.avplay.listener?.onstreamcompleted();
+    });
+    const notice = tv.page.locator(".player-alert-notice");
+    assert.equal(await notice.isVisible(), true);
+    assert.equal(await notice.locator(".player-alert-title").innerText(), "Connection lost");
+    assert.equal(await notice.locator(".player-alert-detail").innerText(), "Lost connection to the server before the episode finished.");
+    await tv.jump(1000);
+    stop.release();
+    await tv.page.locator('[data-focus="keep-watching"]').waitFor();
+    assert.equal(await tv.focused(), "keep-watching");
+    await tv.jump(2000);
+    lookup.release();
+    await tv.page.locator('[data-focus="play-next"]').waitFor();
+    assert.equal(await tv.focused(), "play-next");
+    await tv.remote(39);
+    assert.equal(await tv.focused(), "keep-watching");
+    await tv.jump(2999);
+    assert.equal(await notice.isVisible(), true);
+    await tv.jump(1);
+    assert.equal(await notice.isHidden(), true);
+    deck.release();
+    await tv.page.locator(".player-next-card").first().waitFor();
+    assert.equal(await notice.isHidden(), true);
+    assert.equal(await tv.focused(), "keep-watching");
+}, true);
 
 appTest("Back during EOF STOP restores Browse and late answers cannot show continuation", async (tv, playback, catalog) => {
     await startEpisode(tv, playback, catalog);
@@ -2171,6 +2211,8 @@ appTest("the final episode has a focusable Back action and no cross-title start"
     await tv.page.locator(".player-next-up .player-title", { hasText: "You've finished" }).waitFor();
     assert.match(await tv.page.locator(".player-next-up .player-title").innerText(), /^You've finished /);
     assert.equal(await tv.focused(), "back");
+    assert.equal(await tv.page.locator('[data-focus="keep-watching"]').isHidden(), true);
+    assert.equal(await tv.page.locator(".player-alert-notice").isHidden(), true);
     assert.equal(await tv.page.locator('[data-focus="play-next"]:visible').count(), 0);
     await tv.remote(40);
     assert.equal(await tv.focused(), "deck:movie:m0001");
