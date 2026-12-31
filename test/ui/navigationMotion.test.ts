@@ -128,6 +128,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
         try {
             await tv.page.emulateMedia({ reducedMotion });
             await start(tv);
+            await readAhead(tv);
             const reads = tv.fake.requests.length;
             await keys(tv, 38, 39);
             await tv.jump(249);
