@@ -43,7 +43,7 @@ async function rig() {
     const player = new LivePlayer(h.core.session, { avplay, clock, randomBytes: bytes => bytes.fill(++seed) }, () => {});
     const requests = (path: string, method?: string) => fake.requests.filter(r => r.path === path && (!method || r.method === method));
     const open = async () => { player.start(); await settle(); };
-    const play = async () => { await open(); avplay.finishPrepare(); avplay.tick(500); };
+    const play = async () => { await open(); avplay.finishPrepare(); avplay.tick(0); avplay.tick(500); };
     return { ...h, avplay, player, requests, open, play };
 }
 
@@ -98,6 +98,7 @@ test("lost starts replay one identity, poll once per second, and preflight both 
     assert.ok(avplay.urls[0] === fake.origin + master);
     assert.ok(!JSON.stringify(avplay.calls).includes(master));
     avplay.finishPrepare();
+    avplay.tick(0);
     avplay.tick(500);
     assert.equal(avplay.state, "PLAYING");
     assert.equal(player.state.phase, "playing");
@@ -519,8 +520,11 @@ for (const [oldStatus, timing] of [[404, "while Play is pending"], [404, "after 
         await settle();
         assert.equal(avplay.urls.length, 2);
         avplay.finishPrepare();
+        avplay.tick(0);
         avplay.tick(500);
         if (timing === "after the picture returns") {
+            assert.equal(player.state.phase, "playing");
+            assert.equal(player.state.mode, "playing");
             oldRead.release();
             await settle();
         }
@@ -592,6 +596,7 @@ test("Play supersedes the heartbeat scheduled after a retryable paused read", as
     recovery.release();
     await settle();
     avplay.finishPrepare();
+    avplay.tick(0);
     avplay.tick(500);
     await clock.advance(2999);
     assert.equal(requests(beat).length, 2);
@@ -628,10 +633,15 @@ test("an AVPlay stall that does not clear reloads the same session after eight s
     player.stop();
 });
 
-test("an open without playback progress is checked again after the picture timeout", async () => {
+test("an open with only zero playback progress is checked again after the picture timeout", async () => {
     const { fake, requests, player, avplay, clock, open } = await rig();
     await open();
     avplay.finishPrepare();
+    avplay.tick(0);
+    avplay.tick(0);
+    assert.equal(player.state.phase, "playing");
+    assert.equal(player.state.mode, "waiting");
+    assert.equal(player.stats.playedMs, 0);
     fake.script(read, ended("access_changed"));
     await clock.advance(20999);
     assert.equal(player.stats.playedMs, 0);
@@ -690,7 +700,13 @@ for (const moment of ["before the first picture", "during a stall"] as const) {
         const { player, avplay, clock, requests, open } = await rig();
         await open();
         avplay.finishPrepare();
-        if (moment === "during a stall") { avplay.tick(500); avplay.listener!.onbufferingstart(); }
+        if (moment === "during a stall") {
+            avplay.tick(0);
+            avplay.tick(500);
+            avplay.listener!.onbufferingstart();
+            assert.equal(player.state.phase, "playing");
+            assert.equal(player.state.mode, "buffering");
+        }
         player.pause(true);
         await clock.advance(1000);
         player.pause(false);
@@ -716,6 +732,7 @@ for (const answer of ["ready", "unanswered"] as const) {
         assert.equal(requests(beat).length, 2, "heartbeats go on");
         assert.equal(avplay.urls.length, 1);
         avplay.finishPrepare();
+        avplay.tick(0);
         avplay.tick(500);
         assert.equal(player.state.phase, "playing");
         assert.equal(avplay.state, "PLAYING");
@@ -795,6 +812,7 @@ for (const [pending, beforeRetry, afterRetry] of [["heartbeat", 1, 2], ["session
         assert.equal(requests(beat).length, 2);
         assert.equal(avplay.urls.length, 2);
         avplay.finishPrepare();
+        avplay.tick(0);
         avplay.tick(500);
         await clock.advance(10000);
         assert.equal(player.state.phase, "playing");
@@ -832,7 +850,7 @@ for (const answer of ["ready", "unanswered"] as const) {
     });
 }
 
-test("viewer playback starts only the tuned live channel and accepts a zero play clock", async () => {
+test("viewer playback starts only the tuned live channel and waits for positive play time", async () => {
     const { player, fake, avplay, clock, requests } = await rig();
     const target = "/tv/channels/ch-104/session";
     const granted = { ...ready, channel_id: "ch-104" };
@@ -847,13 +865,70 @@ test("viewer playback starts only the tuned live channel and accepts a zero play
     assert.equal(requests(delivery).length, 1);
     avplay.finishPrepare();
     avplay.tick(0);
+    avplay.tick(0);
+    assert.equal(player.state.phase, "playing");
+    assert.equal(player.state.mode, "waiting");
+    assert.equal(player.stats.playedMs, 0);
     await clock.advance(3500);
     assert.equal(requests(beat).length, 1);
     assert.equal(requests(read, "GET").length, 0);
     assert.equal(player.stats.buffering, 0);
+    avplay.tick(500);
+    assert.equal(player.state.mode, "playing");
     player.stop();
     await settle();
     assert.equal(requests(read, "DELETE").length, 1);
+});
+
+test("a repeated join position is not a picture until the play time moves", async () => {
+    const { player, avplay } = await rig();
+    await player.start();
+    await settle();
+    avplay.finishPrepare();
+    avplay.tick(90000);
+    avplay.tick(90000);
+    assert.equal(player.state.phase, "playing");
+    assert.equal(player.state.mode, "waiting");
+    avplay.tick(90500);
+    assert.equal(player.state.mode, "playing");
+    player.stop();
+});
+
+test("a live load paused before its first picture is still new when it resumes, and a resume after one", async () => {
+    const { player, avplay } = await rig();
+    await player.start();
+    await settle();
+    avplay.finishPrepare();
+    avplay.tick(0);
+    const newLoad = player.state;
+    assert.equal(newLoad.phase, "playing");
+    assert.equal(newLoad.mode, "waiting");
+    assert.equal(newLoad.load, "new");
+    player.pause(true);
+    assert.equal(avplay.state, "PAUSED");
+    const paused = player.state;
+    assert.equal(paused.phase, "playing");
+    assert.equal(paused.mode, "paused");
+    player.pause(false);
+    const resumed = player.state;
+    assert.equal(resumed.phase, "playing");
+    assert.equal(resumed.mode, "waiting");
+    assert.equal(resumed.load, "new");
+    avplay.tick(0);
+    const stillWaiting = player.state;
+    assert.equal(stillWaiting.phase, "playing");
+    assert.equal(stillWaiting.mode, "waiting");
+    avplay.tick(500);
+    const playing = player.state;
+    assert.equal(playing.phase, "playing");
+    assert.equal(playing.mode, "playing");
+    player.pause(true);
+    player.pause(false);
+    const resumedPicture = player.state;
+    assert.equal(resumedPicture.phase, "playing");
+    assert.equal(resumedPicture.mode, "waiting");
+    assert.equal(resumedPicture.load, "resume");
+    player.stop();
 });
 
 test("leaving during a selected live start releases a late grant without loading a playlist", async () => {

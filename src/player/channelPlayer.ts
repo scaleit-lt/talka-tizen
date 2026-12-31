@@ -319,6 +319,11 @@ export function mountChannelPlayer(
                         visit.pause = undefined;
                         return stream.pause(true);
                     }
+                    if (view.mode === "waiting" && view.load === "new") {
+                        // A pause before the first picture put the controls up.
+                        if (streamControls) card(...cards.tuning);
+                        return;
+                    }
                     if (view.mode === "expired") card("tv.live.pausedTooLong");
                     else {
                         picture();
@@ -427,10 +432,9 @@ export function mountChannelPlayer(
         if (key === "down" || key === "up") step(key === "down" ? 1 : -1);
         else if (key === "left" || key === "right") move(key === "left" ? -1 : 1);
         else if (key === "back" || key === "stop") leave();
-        else if (key === "play_pause" || key === "play" || key === "pause") {
-            if (key === "play_pause" && live?.state.phase === "playing") live.pause(false);
-            else setPaused(key === "play_pause" ? !visit.pause : key === "pause");
-        }
+        else if (key === "play_pause" && live?.state.phase === "playing"
+            && (live.state.mode === "expired" || live.state.mode === "interrupted")) live.pause(false);
+        else if (key === "play_pause" || key === "play" || key === "pause") setPaused(key === "play_pause" ? !visit.pause : key === "pause");
     }
 
     function visibility(): void {

@@ -17,10 +17,12 @@ type Platform = Pick<PlayerPlatform, "clock" | "avplay" | "randomBytes" | "tizen
     /** Holds the `webapis` the panel probes read. Absent reads the page's own. */
     readonly probeScope?: unknown;
 };
+type WaitingLoad = "new" | "resume";
 type State =
     | { phase: "idle" | "ending" }
     | { phase: "starting"; message: MessageKey }
-    | { phase: "playing"; mode: "waiting" | "playing" | "buffering" | "paused" | "expired" | "interrupted"; since: number }
+    | { phase: "playing"; mode: "waiting"; load: WaitingLoad; since: number }
+    | { phase: "playing"; mode: "playing" | "buffering" | "paused" | "expired" | "interrupted"; since: number }
     | { phase: "ended" | "refused"; message: MessageKey };
 
 interface Grant {
@@ -32,6 +34,8 @@ interface Grant {
     /** AVPlay's clock at its first report, 0 or the join position. It reports both before there is a picture. */
     clock?: number | undefined;
     pictured?: boolean;
+    /** This load's play time has moved, so a later wait is a resume. */
+    started?: boolean;
 }
 
 // LiveTVStreamController at silo-apple 39fedb94. A lost answer replays the attempt;
@@ -258,7 +262,7 @@ export class LivePlayer {
             if (!paused && this.withoutHevc(grant)) return;
             // Retain the session, but fence every callback from this AVPlay load.
             void this.drop(false);
-            const next = { ...grant, since: this.clock.now(), loaded: false, clock: undefined };
+            const next = { ...grant, since: this.clock.now(), loaded: false, clock: undefined, started: false };
             this.grant = next;
             if (paused) {
                 this.scheduleBeat(next);
@@ -282,8 +286,7 @@ export class LivePlayer {
             onbufferingprogress: () => {},
             onbufferingcomplete: () => {
                 if (this.grant === grant && this.state.phase === "playing" && this.state.mode === "buffering") {
-                    if (this.unprovenHevc(grant)) this.watchPicture();
-                    else this.cancelStep?.();
+                    this.cancelStep?.();
                     this.set({ phase: "playing", mode: "playing", since: this.clock.now() });
                 }
             },
@@ -291,8 +294,11 @@ export class LivePlayer {
                 if (this.grant !== grant || this.state.phase !== "playing") return;
                 grant.clock ??= ms;
                 grant.pictured ||= ms !== grant.clock;
+                // The first report can be the join position, which AVPlay sends before there is a picture.
+                if (!(ms > 0) || ms === grant.clock) return;
+                grant.started = true;
                 if (this.state.mode === "waiting") this.set({ phase: "playing", mode: "playing", since: this.clock.now() });
-                if (this.state.mode !== "playing" || this.unprovenHevc(grant)) return;
+                if (this.state.mode !== "playing") return;
                 this.cancelStep?.();
                 this.cancelStep = undefined;
                 if (this.clock.now() - this.state.since >= 30000) { this.tries = 0; this.retrySince = undefined; }
@@ -307,7 +313,7 @@ export class LivePlayer {
             if (this.grant !== grant) return;
             try { av.play(); } catch { return failed(); }
             if (this.grant !== grant) return;
-            this.set({ phase: "playing", mode: "waiting", since: this.clock.now() });
+            this.set({ phase: "playing", mode: "waiting", load: "new", since: this.clock.now() });
         }, failed);
     }
 
@@ -329,7 +335,9 @@ export class LivePlayer {
         } catch { return this.finish("refused", "player.error.couldNotStart"); }
         // Playback progress, not Play, proves that the picture is back.
         if (!paused) this.watchPicture();
-        this.set({ phase: "playing", mode: paused ? "paused" : "waiting", since: this.clock.now() });
+        this.set(paused
+            ? { phase: "playing", mode: "paused", since: this.clock.now() }
+            : { phase: "playing", mode: "waiting", load: this.grant.started ? "resume" : "new", since: this.clock.now() });
         this.beat(this.grant);
     }
 

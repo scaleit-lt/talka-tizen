@@ -166,7 +166,7 @@ test("buffering that ends without a picture keeps the picture timeout", async ()
     await clock.advance(1000);
     avplay.listener!.onbufferingcomplete();
     avplay.tick(0);
-    await clock.advance(19999);
+    await clock.advance(18999);
     assert.equal(declared().length, 1);
     await clock.advance(1);
     assert.deepEqual(declared(), [UHD_SDR, {}]);
@@ -213,6 +213,7 @@ test("a channel that arrived as H.264 anyway is not started again when it fails"
     await slow.open();
     slow.avplay.finishPrepare();
     slow.avplay.tick(0);
+    slow.avplay.tick(500);
     await slow.clock.advance(60000);
     assert.equal(slow.avplay.urls.length, 1, "its picture timeout is unchanged");
     slow.player.stop();
