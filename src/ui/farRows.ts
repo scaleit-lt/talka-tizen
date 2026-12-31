@@ -3,6 +3,7 @@
 // library scrolled through 600 titles costs what one of 60 does.
 
 import { rowsStill } from "./artworkQueue.ts";
+import { fitCentredLines } from "./textLayout.ts";
 import { scrolledAside } from "./inlineAxis.ts";
 
 /** Rows in one group: few, so waking one is little work. */
@@ -31,11 +32,32 @@ export function appendToRows(grid: HTMLElement, card: HTMLElement, columns: numb
     rows.appendChild(card);
 }
 
+/** The height of a full group by the look of its grid, once one has been measured. */
+const heights = new Map<string, number>();
+const lookOf = (grid: HTMLElement): string => `${grid.style.getPropertyValue("--grid-columns")} ${grid.style.width} ${document.documentElement.lang} ${grid.className}`;
+
+/** New groups wait undrawn from the start, but for the first `drawn`: a page of titles arrives while those before it are being scrolled. */
+export function restNewRows(grid: HTMLElement, from: number, drawn: number, columns: number): void {
+    const height = heights.get(lookOf(grid));
+    if (height === undefined) return;
+    for (let index = from + drawn; index < grid.children.length; index++) {
+        const rows = grid.children[index] as HTMLElement;
+        if (rows.childElementCount < ROWS * columns) return;
+        rows.style.height = `${height}px`;
+        rows.classList.add(FAR);
+    }
+}
+
 function wake(rows: Element): void {
     if (!rows.classList.contains(FAR)) return;
     rows.classList.remove(FAR);
     (rows as HTMLElement).style.removeProperty("height");
+    if (!rows.classList.contains("feed-rows")) return;
+    if (woken.length === 0) requestAnimationFrame(() => { fitCentredLines(woken.splice(0).flatMap(each => each.isConnected ? Array.from(each.querySelectorAll<HTMLElement>(LINES)) : [])); });
+    woken.push(rows);
 }
+const woken: Element[] = [];
+const LINES = ".browse-card-title, .browse-card-subtitle";
 
 /** The observer reports a frame late, so a far card that takes focus (the letter rail jumps) is drawn at once with those around it. */
 function wakeAround(event: Event): void {
@@ -58,6 +80,7 @@ export function restFarRows(grid: HTMLElement): void {
                     // No height: the grid left the page and comes back as it was. The legacy shim gives no box at all.
                     else if (box?.height > 0 && !target.contains(document.activeElement) && !target.classList.contains(FAR)) {
                         (target as HTMLElement).style.height = `${box.height}px`;
+                        if (target.nextElementSibling !== null) heights.set(lookOf(grid), box.height);
                         target.classList.add(FAR);
                     }
                 }
@@ -103,17 +126,22 @@ export function restOnReturn(kept: readonly HTMLElement[]): void {
         if (rows.classList.contains(FAR)) resting.push({ rows, away: place.away });
     }
     if (resting.length === 0) return;
-    resting.sort((a, b) => a.away - b.away);
+    waking.push(...resting);
+    waking.sort((a, b) => a.away - b.away);
+    if (waking.length > resting.length) return;
+    // A library page returns row by row: all of them are in before the first is drawn.
     void (async () => {
-        for (const { rows } of resting) {
+        for (;;) {
             await rowsStill();
             await new Promise<void>(done => { requestAnimationFrame(() => { window.setTimeout(done, 0); }); });
-            // Left again: the rows rest on until the next return.
-            if (!rows.isConnected) return;
-            wake(rows);
+            const next = waking.shift();
+            if (next === undefined) return;
+            // Left again: the row rests on until the next return.
+            if (next.rows.isConnected) wake(next.rows);
         }
     })();
 }
+const waking: { rows: HTMLElement; away: number }[] = [];
 
 /** Whether a row of cards is inside a group that is not drawn: reading its scroll would lay it out, and it stands at its start. */
 export const restsNow = (row: Element): boolean => row.closest(`.${FAR}`) !== null;

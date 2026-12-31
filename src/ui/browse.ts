@@ -1,3 +1,4 @@
+import { resumeFreezeLog, timed } from "../freezeLog.ts";
 import type { ChannelRequest } from "../player/channelPlayer.ts";
 import { LiveBrowse } from "./liveTVBrowse.ts";
 import { LiveTVFeature } from "./liveTVFeature.ts";
@@ -53,9 +54,9 @@ import { collectionRowPreview } from "./collectionCards.ts";
 import { clearArtworkCopies, homeRows, removingDismissed, removingNotInterested, removingNotInterestedFromAll, refreshCardBadges, withNotInterested, type ViewContext } from "./browseViews.ts";
 import { HomeEnrichment, type KeptFilesStore } from "./homeEnrichment.ts";
 import { el } from "./screen.ts";
-import { discoveryState, libraryScope, librarySectionQuery, readDiscovery, readSections, type LibraryMode, type VideoScope } from "./libraryDiscovery.ts";
+import { discoveryState, libraryScope, librarySectionQuery, readDiscovery, readSections, type DiscoveryData, type LibraryMode, type VideoScope } from "./libraryDiscovery.ts";
 import { arrangeWatchlist, availablePersonalFilters, matchesPersonalFilter, personalEndCanReenter, readPersonalPage, resolvePersonalFilter, type PersonalFilter } from "./personalLists.ts";
-import type { CatalogQueryRequest } from "../contracts/v2/discovery.ts";
+import type { CatalogFilters, CatalogQueryRequest } from "../contracts/v2/discovery.ts";
 import type { Arrival, FocusReader } from "./browseEnv.ts";
 import type { BrowseSignal } from "./browseSignals.ts";
 import { createBrowseAdapter, hasData, isBrowseShellRoot, isRequestsHub, markEntryStale, pushProfileDestination, tabFocus } from "./browseNavigation.ts";
@@ -89,7 +90,9 @@ import { isSectionRoute, SectionCatalog, type SectionRoute } from "./sectionCata
 import { rowShuffleScope, type CollectionShuffleScope } from "./profileHomeLayout.ts";
 import { readSectionCatalog, type SectionSnapshot } from "./sectionCatalogState.ts";
 import { activeFacetCount, BrowsePrefs, browseQuery, DEFAULT_FILTER, withValidSort } from "./libraryBrowse.ts";
-import { rowsStill } from "./artworkQueue.ts";
+import { finishCalmWork, rowsStill, whenCalm } from "./artworkQueue.ts";
+import { steadyRows } from "./steadyRows.ts";
+import { paceSnapshots } from "../session/browseCache.ts";
 import { stopFeed, waitForFeedEnd } from "./catalogFeed.ts";
 import { BROWSE_PAGE_SIZE, leavePanel } from "./libraryBrowseViews.ts";
 import type { BrowseChange, DiscoveryState } from "./libraryDiscovery.ts";
@@ -235,10 +238,15 @@ function detailsOpener(key: string): FocusTarget {
 
 type BrowseShuffleScope = CollectionShuffleScope | { readonly kind: "library"; readonly id: string };
 
+/** Fork: how long Home rests before the libraries are read ahead, how many of them, and how long such a page counts as new. */
+const AHEAD_REST_MS = 1500, AHEAD_LIBRARIES = 6, AHEAD_FRESH_MS = 5 * 60 * 1000;
+
 export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const server = options.server;
     const session = server.session;
     const cache = session.browseCache;
+    paceSnapshots(whenCalm);
+    resumeFreezeLog(options.publicStorage);
     if (session.activeProfile === undefined || cache === undefined) {
         throw new Error("mountBrowse needs a selected profile");
     }
@@ -429,6 +437,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     /** The last 20 Details visits, in order, including ones a change dropped from `visitedDetails` (ItemDetailCache.swift:34). */
     const visitOrder = new Set<string>();
     const deliverSignal = (entry: Route, signal: BrowseSignal, visible: boolean): void => {
+        if (entry === home && signal.kind !== "requests.capability" && signal.kind !== "requests.changed") { dropAhead(); if (visible) readAhead(); }
         switch (signal.kind) {
             case "title.personal":
                 if (entry.kind === "audiobook") entry.stale = true;
@@ -1135,6 +1144,9 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
 
     const teardown = (): void => {
         cancelOfflineRefresh();
+        dropAhead();
+        finishCalmWork();
+        paceSnapshots(undefined);
         if (torn) {
             return;
         }
@@ -1352,7 +1364,14 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             throw error;
         });
     };
+    /** Fork: Home's rows as last answered. A new answer keeps the titles in which only the pictures' signatures changed. */
+    let answeredHome: { readonly query: string; readonly sections: HomeSection[] } | undefined;
     const readHomeSections = async (signal: AbortSignal, artworkQuery: ReturnType<typeof homeArtworkQuery>): Promise<HomeSection[]> => {
+        const sections = await readNewHomeSections(signal, artworkQuery), query = JSON.stringify(artworkQuery);
+        answeredHome = { query, sections: steadyRows(answeredHome?.query === query ? answeredHome.sections : undefined, sections, clock.now()) as HomeSection[] };
+        return answeredHome.sections;
+    };
+    const readNewHomeSections = async (signal: AbortSignal, artworkQuery: ReturnType<typeof homeArtworkQuery>): Promise<HomeSection[]> => {
         await probeHomeLimit(signal);
         const limit = homeItemLimit();
         try {
@@ -1578,6 +1597,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             pendingHomeRefusal = undefined;
             const activeLibraries = result.libraries?.visible ?? pendingHomeLibraries ?? (home.kind === "home" ? home.data?.libraries : undefined) ?? [];
             const visibleSections = filterHomeSections(home, result.sections);
+            const shownSections = home.kind === "home" ? home.data?.sections : undefined;
+            const unchanged = lastRoot?.route === home && shownSections !== undefined && !sectionsChanged(shownSections, visibleSections);
             if (home.kind === "home") {
                 home.data = { libraries: activeLibraries, sections: visibleSections };
                 home.stale = false;
@@ -1587,7 +1608,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             homeArtworkAttempt = artworkQuery;
             presentEnrichment(visibleSections, false);
             queueMicrotask(upgradeHomeArtwork);
-            render(focus);
+            if (unchanged) refreshChrome(focus); else render(focus);
             return;
         }
         if (result.libraries !== undefined) {
@@ -1898,6 +1919,13 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         return true;
     };
 
+    /** Fork: the first page of a library's grid and its filters, read ahead like the library pages (`readAhead`). */
+    const aheadGrids = new Map<string, { readonly snapshot: SectionSnapshot; readonly at: number }>();
+    const aheadFilters = new Map<string, CatalogFilters>();
+    const readFilters = (library: UserLibrary, signal: AbortSignal): Promise<CatalogFilters> => {
+        const ahead = aheadFilters.get(library.id);
+        return ahead !== undefined ? Promise.resolve(ahead) : session.call({ ...operations.getCatalogFilters({ library_id: library.id }), profileScoped: true, signal });
+    };
     const loadBrowse = (current: Extract<Route, { kind: "library" }>, quiet = false, append = false): void => {
         const state = current.discovery;
         if (state === undefined || state.mode !== "Browse") return;
@@ -1906,7 +1934,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (!state.facetsRequested) {
             state.filter = browsePrefs.saved(current.library) ?? state.filter;
             state.facetsRequested = true;
-            void session.call({ ...operations.getCatalogFilters({ library_id: current.library.id }), profileScoped: true, signal: requestsController.signal }).then(filters => {
+            void readFilters(current.library, requestsController.signal).then(filters => {
                 if (torn || current.discovery !== state) return;
                 state.facets = filters;
                 if (state.data !== undefined) state.data = { ...state.data, filters };
@@ -2037,6 +2065,86 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         render(change.focus ?? host.focused());
     };
 
+    /**
+     * Fork: the libraries' first pages, read while Home rests on screen, so a tab opens on its rows and not on an empty page that
+     * waits for Silo. One read at a time, only while nothing else is being read, and dropped by whatever makes a library page stale.
+     */
+    const aheadPages = new Map<string, { readonly data: DiscoveryData; readonly artworkQuery: ReturnType<typeof homeArtworkQuery>; readonly at: number }>();
+    let aheadReads: AbortController | undefined;
+    let cancelAhead = (): void => undefined;
+    const aheadKey = (library: UserLibrary): string => `${library.id}:${library.type}`;
+    const dropAhead = (): void => { aheadReads?.abort(); aheadReads = undefined; cancelAhead(); aheadPages.clear(); aheadGrids.clear(); aheadFilters.clear(); };
+    const readAhead = (): void => {
+        cancelAhead();
+        aheadReads?.abort();
+        const due = clock.now() + AHEAD_REST_MS;
+        cancelAhead = clock.schedule(() => { void (async () => {
+            // The TV slept meanwhile: waking it has work of its own, so the rest begins anew.
+            if (clock.now() - due > 5000) { readAhead(); return; }
+            const reads = new AbortController();
+            aheadReads = reads;
+            const from = top();
+            // Leaving the page, or anything the viewer asked for, goes first; the next page to rest starts again.
+            const free = (): boolean => !(torn || playing || reads.signal.aborted || top() !== from || foreground.busy() || settingsScreen !== undefined);
+            const libraries = (from?.kind === "library" ? [from.library] : home.kind === "home" ? home.data?.libraries ?? [] : [])
+                .filter(library => library.type !== "music").slice(0, AHEAD_LIBRARIES);
+            try {
+                for (const library of libraries) {
+                    const key = aheadKey(library), opened = browseStack.root(`library:${key}`);
+                    if (aheadPages.has(key) || (opened?.kind === "library" && opened.discovery !== undefined)) continue;
+                    await rowsStill();
+                    if (!free()) return;
+                    const artworkQuery = homeArtworkQuery(imageCapability, window.devicePixelRatio);
+                    const data = await readDiscovery(library, "Recommended", spec => read(spec, reads.signal), artworkQuery, videoScope(library));
+                    if (reads.signal.aborted) return;
+                    aheadPages.set(key, { data, artworkQuery, at: clock.now() });
+                }
+                for (const library of libraries) {
+                    const opened = browseStack.root(`library:${aheadKey(library)}`);
+                    if (opened?.kind === "library" && opened.discovery?.mode === "Browse") continue;
+                    const query = browseQuery(browsePrefs.saved(library) ?? DEFAULT_FILTER, library, 100), key = JSON.stringify(query);
+                    if (clock.now() - (aheadGrids.get(key)?.at ?? -Infinity) < AHEAD_FRESH_MS) continue;
+                    await rowsStill();
+                    if (!free()) return;
+                    const snapshot = await readSectionCatalog(undefined, false, cursor => read(operations.queryCatalogItems({ ...query, ...(cursor === undefined ? {} : { cursor }) }), reads.signal), reads.signal);
+                    if (reads.signal.aborted || snapshot.unavailable || snapshot.page.items.length === 0) return;
+                    aheadGrids.set(key, { snapshot, at: clock.now() });
+                    if (aheadFilters.has(library.id)) continue;
+                    const filters = await readFilters(library, reads.signal);
+                    if (!reads.signal.aborted) aheadFilters.set(library.id, filters);
+                }
+            } catch { /* Read when it is opened, as before. */ }
+        })(); }, AHEAD_REST_MS);
+    };
+    /** Puts the grid read ahead on the route, as `loadBrowse` would once Silo had answered. False when there is none to show. */
+    const fillGrid = (current: Extract<Route, { kind: "library" }>): boolean => {
+        const state = current.discovery;
+        if (state?.mode !== "Browse" || state.snapshot !== undefined || state.facetsRequested) return false;
+        const filter = browsePrefs.saved(current.library) ?? DEFAULT_FILTER;
+        const grid = aheadGrids.get(JSON.stringify(browseQuery(filter, current.library, 100))), filters = aheadFilters.get(current.library.id);
+        if (grid === undefined || filters === undefined || clock.now() - grid.at > AHEAD_FRESH_MS) return false;
+        Object.assign(state, { filter, facetsRequested: true, facets: filters, snapshot: grid.snapshot, emptyReason: "libraryEmpty", data: { sections: [], collections: undefined, filters } });
+        current.pages.page = grid.snapshot.page;
+        void probeShuffles();
+        void probeRatingSources();
+        return true;
+    };
+    const showAhead = (current: Route): void => {
+        if (current === home) { readAhead(); return; }
+        if (current.kind !== "library") { cancelAhead(); return; }
+        readAhead();
+        if (fillGrid(current)) return;
+        const key = aheadKey(current.library), page = aheadPages.get(key);
+        aheadPages.delete(key);
+        if (page === undefined || (current.discovery !== undefined && (current.discovery.mode !== "Recommended" || current.discovery.data !== undefined))) return;
+        current.discovery ??= discoveryState();
+        current.discovery.data = allowAudiobooks ? page.data : { ...page.data, sections: withoutAudiobookRows(page.data.sections, audiobookLibraryIds()) };
+        libraryArtworkAttempts.set(current, page.artworkQuery);
+        // An older page shows at once too, and is read again behind it.
+        if (clock.now() - page.at > AHEAD_FRESH_MS) current.stale = true;
+        void probeShuffles();
+        presentation.ensure();
+    };
     const loadRoute = (current: Route, quiet = false): void => {
         if (loadSection(current, quiet)) return;
         if (current.kind === "library" && current.discovery?.mode === "Browse") { loadBrowse(current, quiet); return; }
@@ -2187,6 +2295,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     homeArtworkAttempt = artworkQuery;
                     shell.update(libraries);
                     presentEnrichment(visibleSections, false);
+                    readAhead();
                     // Changed tabs replace the nav nodes, including the still-present avatar.
                     queueMicrotask(upgradeHomeArtwork);
                     return quiet || focus?.zone === "nav" ? focus : undefined;
@@ -2203,6 +2312,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 if (current.library.type === "music") return;
                 current.discovery ??= discoveryState();
                 if (current.discovery.mode === "Recommended") presentation.ensure();
+                let sameRows = false;
                 load(current, async signal => {
                     const state = current.discovery ?? discoveryState();
                     const artworkQuery = homeArtworkQuery(imageCapability, window.devicePixelRatio);
@@ -2210,7 +2320,11 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     return { data, artworkQuery };
                 }, ({ data, artworkQuery }) => {
                     if (current.discovery !== undefined) {
-                        const shown = allowAudiobooks ? data : { ...data, sections: withoutAudiobookRows(data.sections, audiobookLibraryIds()) };
+                        const before = quiet && current.discovery.mode === "Recommended" && lastRoot?.route === current ? current.discovery.data : undefined;
+                        const answer = allowAudiobooks ? data : { ...data, sections: withoutAudiobookRows(data.sections, audiobookLibraryIds()) };
+                        const shown = { ...answer, sections: steadyRows(before?.sections, answer.sections, clock.now()) };
+                        // Fork: an answer that repeats the page leaves it as it is.
+                        sameRows = before !== undefined && before.sections === shown.sections && before.incomplete === shown.incomplete && before.scoped === shown.scoped;
                         current.discovery.data = shown;
                         if (current.discovery.mode === "Recommended") {
                             libraryArtworkAttempts.set(current, artworkQuery);
@@ -2218,7 +2332,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                             queueMicrotask(upgradeLibraryArtwork);
                         }
                     }
-                }, quiet);
+                }, quiet, undefined, () => sameRows);
                 return;
             case "libraryResults":
                 if (isPersonalCollection(current)) loadCollection(current, false);
@@ -2577,6 +2691,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             homeRealtime?.notifyOverlayClosed();
             return;
         }
+        showAhead(current);
         if (current.kind === "home" && current.data === undefined) {
             const sections = cache.peek(operations.listHomeSections());
             if (sections !== undefined) {
@@ -2810,7 +2925,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
 
     const render = (focus?: FocusTarget): void => {
         // Focus that a render moves itself is not a viewer's move.
-        try { draw(focus); } finally { renderedInteractions = interactions; }
+        try { timed("redraw", () => draw(focus)); } finally { renderedInteractions = interactions; }
     };
 
     const syncOfflineRefresh = (current: Route): void => {
@@ -3134,6 +3249,11 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         current.discovery = { ...discoveryState(), mode: value };
         current.pages = newPages();
         current.failure = undefined;
+        if (fillGrid(current)) {
+            render({ zone: "nav", key: current.library.type === "series" ? "series" : "movies" });
+            host.focusDefault();
+            return;
+        }
         loadRoute(current);
         render({ zone: "nav", key: current.library.type === "series" ? "series" : "movies" });
     };
@@ -3280,6 +3400,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 void navigation.reload();
                 if (hiddenChanged) {
                     cache.invalidate();
+                    dropAhead();
                     visitedDetails.clear();
                     // This read still has the hidden list from before Settings. A later
                     // Calendar visit applies the new one; the old answer must not put

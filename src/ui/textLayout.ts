@@ -30,8 +30,8 @@ export function fitCentredLines(lines: Iterable<HTMLElement>): void {
     const fonts = new Map<string, { font: string; spacing: number }>();
     const pending: { line: HTMLElement; key: string; full: string; width: number; font: string; spacing: number }[] = [];
     for (const line of lines) {
-        // Fork: a card resting off screen (farRows.ts) kept its width, and reading it would lay the card out again.
-        if (line.dataset.fittedWidth?.endsWith(":loaded") === true && line.closest(".feed-rows-far") !== null) continue;
+        // Fork: reading a card that rests off screen would lay it out. farRows.ts fits it when it is drawn.
+        if (line.closest(".feed-rows-far") !== null) continue;
         const width = line.clientWidth;
         // A line fitted before the web font loaded is fitted again with it.
         const key = `${width}:${document.fonts.status}`;

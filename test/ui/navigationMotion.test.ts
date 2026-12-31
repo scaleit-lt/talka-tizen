@@ -67,6 +67,20 @@ test("an entered library dropdown keeps its anchor selected and the page undimme
     } finally { await tv.page.context().close(); }
 });
 
+/** Lets Home rest until the libraries have been read ahead, so what a test counts afterwards is the viewer's own doing. */
+async function readAhead(tv: Tv): Promise<void> {
+    await tv.jump(1600);
+    let before = -1, still = 0;
+    await tv.eventually(async () => {
+        const now = tv.fake.requests.length;
+        still = now === before && tv.pendingReplies === 0 ? still + 1 : 0;
+        before = now;
+        // Real time: the TV's clock stands still here.
+        await new Promise<void>(done => { setTimeout(done, 30); });
+        return still >= 5 && tv.fake.requests.some(request => request.path.startsWith("/catalog/query"));
+    }, "libraries read ahead");
+}
+
 test("the structural snapshot retains viewport and shelf scroll without per-card style reads", async () => {
     const tv = await openTv(browser, { app: "browse" });
     try {
@@ -83,18 +97,24 @@ test("the structural snapshot retains viewport and shelf scroll without per-card
             viewport.scrollTop = 180;
             shelf.scrollLeft = 720;
             const expected = { top: viewport.scrollTop, left: shelf.scrollLeft };
+            // Every card on screen with its title, and where it stands.
+            const seen = (root: Element | null) => [...root?.querySelectorAll<HTMLElement>(".browse-card") ?? []].map(node => ({ box: node.getBoundingClientRect(), text: node.innerText }))
+                .filter(({ box }) => box.right > 0 && box.left < innerWidth && box.bottom > 0 && box.top < innerHeight && box.width > 0)
+                .map(({ box, text }) => [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height), text]);
+            const shown = seen(document.querySelector(".browse"));
             const computed = window.getComputedStyle;
             let reads = 0;
             window.getComputedStyle = (node, pseudo) => { reads++; return computed(node, pseudo); };
             try {
                 document.querySelector<HTMLButtonElement>('[data-focus="movies"]')?.click();
                 const layer = document.querySelector(".skyline-route-outgoing");
-                return { expected, actual: { top: layer?.querySelector(".skyline-content")?.scrollTop, left: layer?.querySelector(".browse-row")?.scrollLeft }, cards: layer?.querySelectorAll(".browse-card").length, reads, focus: document.activeElement?.getAttribute("data-focus") };
+                return { expected, actual: { top: layer?.querySelector(".skyline-content")?.scrollTop, left: layer?.querySelector(".browse-row")?.scrollLeft }, shown, copied: seen(layer), reads, focus: document.activeElement?.getAttribute("data-focus") };
             } finally { window.getComputedStyle = computed; }
         });
         assert.deepEqual(snapshot.actual, snapshot.expected);
         assert.ok(snapshot.expected.top > 0 && snapshot.expected.left > 0);
-        assert.equal(snapshot.cards, 126, "120 media cards and six Explore all cards survive the snapshot");
+        assert.ok(snapshot.shown.length > 6);
+        assert.deepEqual(snapshot.copied, snapshot.shown, "every card on screen survives the snapshot where it stood");
         assert.equal(snapshot.reads, 0);
         assert.equal(snapshot.focus, "library-page", "the loading page takes focus from the bar (TVLibraryBrowseView.swift:46-53)");
         held.release();
@@ -108,6 +128,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
         try {
             await tv.page.emulateMedia({ reducedMotion });
             await start(tv);
+            await readAhead(tv);
             const reads = tv.fake.requests.length;
             await keys(tv, 38, 39);
             await tv.jump(249);
@@ -213,6 +234,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
         try {
             await tv.page.emulateMedia({ reducedMotion });
             await start(tv, true);
+            await readAhead(tv);
             const reads = tv.fake.requests.length;
             await keys(tv, 38, 39);
             await tv.jump(250);

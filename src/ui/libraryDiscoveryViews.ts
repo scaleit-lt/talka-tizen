@@ -29,6 +29,16 @@ function fitCaptions(content: readonly HTMLElement[]): void {
     });
 }
 
+/** Fork: each row of a library page keeps its cards like Home's rows do (browseViews.ts `keptRows`). */
+const rowOwners = new WeakMap<object, Map<string, object>>();
+function rowOwner(route: object, section: string): object {
+    const rows = rowOwners.get(route) ?? new Map<string, object>();
+    rowOwners.set(route, rows);
+    const owner = rows.get(section) ?? {};
+    rows.set(section, owner);
+    return owner;
+}
+
 export function discoveryView(route: LibraryRoute, state: DiscoveryState, handlers: RouteHandlers): View {
     const content: HTMLElement[] = [];
     const zones: Zone[] = [];
@@ -73,6 +83,7 @@ export function discoveryView(route: LibraryRoute, state: DiscoveryState, handle
                 library: library => handlers.push(newRoute({ kind: "library", library, pages: newPages() })),
                 chooseProfile: handlers.chooseProfile,
                 collectionCards: (collections, rowTitle) => collectionRowCards(collections, rowTitle, handlers, route.library),
+                keep: rowOwner(route, section.id),
             });
             content.push(...row.content);
             zones.push(...row.zones);
