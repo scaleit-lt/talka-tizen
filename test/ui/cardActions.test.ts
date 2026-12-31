@@ -50,6 +50,8 @@ test("a Home card menu opens at once from the row, in Apple's order, with no tit
     const tv = await openTv(browser, { app: "browse" });
     try {
         await start(tv);
+        // What Home reads ahead while it rests comes first.
+        await tv.jump(1600); await titleRested(tv);
         const before = tv.fake.requests.length;
         await hold(tv, true);
         await menu(tv).waitFor();
