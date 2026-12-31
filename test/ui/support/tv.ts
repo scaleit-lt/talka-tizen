@@ -8,6 +8,7 @@ import { catalogScript } from "../../../scripts/catalog-files.ts";
 import { build } from "esbuild";
 import { type Browser, chromium, type Page } from "playwright";
 import { MARQUEE_REST_MILLISECONDS } from "../../../src/ui/homeEnrichment.ts";
+import { TITLE_REST_MS } from "../../../src/ui/titleAhead.ts";
 import { ManualClock } from "../../native/support/clock.ts";
 import { FakeSilo, JELLYFIN_BRANDING } from "../../native/support/fakeSilo.ts";
 
@@ -413,4 +414,18 @@ export async function homeDetailsRead(tv: Tv, previousReads = 0): Promise<string
     }
     await tv.jump(0);
     return detailReads(tv).slice(previousReads);
+}
+
+/** Lets the remote rest on the focused card until its title has been read ahead, so what a test counts afterwards is its own doing. */
+export async function titleRested(tv: Tv): Promise<void> {
+    await tv.jump(TITLE_REST_MS);
+    let seen = -1, still = 0;
+    await tv.eventually(async () => {
+        // Real time: a test may have stopped the TV's clock, and its frames with it.
+        await new Promise<void>(done => { setTimeout(done, 40); });
+        const now = tv.fake.requests.length;
+        still = now === seen && tv.pendingReplies <= tv.fake.heldReplies ? still + 1 : 0;
+        seen = now;
+        return still >= 3;
+    }, "the title under the remote read");
 }

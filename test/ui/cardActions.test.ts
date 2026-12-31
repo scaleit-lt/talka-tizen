@@ -8,7 +8,7 @@ import { registerSourceCatalogs } from "../native/support/catalogs.ts";
 import { FakeDetails } from "../native/support/fakeDetails.ts";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
 import { problem } from "../native/support/fakeSilo.ts";
-import { afterPaint, homeDetailsRead, suiteBrowser, openTv, pauseTvClock, type Tv } from "./support/tv.ts";
+import { afterPaint, homeDetailsRead, titleRested, suiteBrowser, openTv, pauseTvClock, type Tv } from "./support/tv.ts";
 
 registerSourceCatalogs();
 
@@ -30,6 +30,7 @@ async function start(tv: Tv, rows = true): Promise<FakeDetails> {
     await homeDetailsRead(tv);
     // A late Home answer repaints the rows and swaps the card node a test is about to hold or measure.
     await tv.eventually(async () => tv.pendingReplies <= tv.fake.heldReplies, "Home reads answered");
+    await titleRested(tv);
     await afterPaint(tv);
     return catalog;
 }
@@ -49,6 +50,8 @@ test("a Home card menu opens at once from the row, in Apple's order, with no tit
     const tv = await openTv(browser, { app: "browse" });
     try {
         await start(tv);
+        // What Home reads ahead while it rests comes first.
+        await tv.jump(1600); await titleRested(tv);
         const before = tv.fake.requests.length;
         await hold(tv, true);
         await menu(tv).waitFor();
@@ -857,6 +860,8 @@ test("a fresh Select while a card's item is still reading cannot activate the ca
         await selectLibraryMode(tv, "Browse");
         const card = tv.page.locator('.browse .browse-grid .browse-card').first();
         await card.waitFor();
+        // The card is read ahead for its page first; the reply below is the menu's own.
+        await card.focus(); await titleRested(tv);
         const id = await card.getAttribute("data-focus") ?? "";
         const read = tv.fake.hold(`/catalog/items/${encodeURIComponent(id)}`, true);
         await card.focus(); await tv.down(13); await tv.jump(650); await tv.up(13);
@@ -883,6 +888,8 @@ test("a card whose item cannot be read shows the alert instead of an empty menu"
         await selectLibraryMode(tv, "Browse");
         const card = tv.page.locator('.browse .browse-grid .browse-card').first();
         await card.waitFor();
+        // The card is read ahead for its page first; the reply below is the menu's own.
+        await card.focus(); await titleRested(tv);
         const id = await card.getAttribute("data-focus") ?? "";
         tv.fake.script(`/catalog/items/${encodeURIComponent(id)}?image_size=large`, problem(404, "not_found", "Not found"));
         // The alert lands while the opening hold is still down: its release is swallowed, and the next fresh Select is the alert's.

@@ -559,7 +559,7 @@ browseTest("Search spatial People entry chooses the title column at or past that
     await tv.page.fill("#browse-search", "Movie 000"); await tv.remote(IME_DONE);
     await tv.page.locator('.browse-grid [data-focus="movie:m0002"]').waitFor();
     await tv.page.locator('[data-focus="person:edge-1"]').focus();
-    const reads = tv.fake.requests.length;
+    const reads = readsBesidesTitles(tv);
     await press(tv, "ArrowDown");
     assert.equal(await tv.focused(), "movie:m0003", "the second person lands on the third poster");
     await press(tv, "ArrowUp");
@@ -596,7 +596,7 @@ browseTest("Search spatial People entry chooses the title column at or past that
     const searchRevealTop = 495;
     assert.ok(Math.abs((revealed ?? 0) - searchRevealTop) < 1, `Search upward reveal keeps the focused poster at ${searchRevealTop}px; the old pin was 160.4px, got ${revealed}`);
     assert.equal(await tv.page.locator('.search-navigation-title').count(), 0, "deep directional navigation shows no navigation title");
-    assert.equal(tv.fake.requests.length, reads);
+    assert.equal(readsBesidesTitles(tv), reads);
 }, { catalog: new SearchEdgeCatalog() });
 
 browseTest("Search cards show the Returning badge Home and library already draw", async (tv, catalog) => {
@@ -819,7 +819,7 @@ for (const reduced of [false, true]) {
             return hit !== null && art.contains(hit);
         });
         assert.equal(await paints('[data-focus="person:edge-5"] .browse-art'), true, "the sixth portrait paints beyond the logical rail frame");
-        const reads = tv.fake.requests.length;
+        const reads = readsBesidesTitles(tv);
         await press(tv, "ArrowDown");
         for (let step = 0; step < 5; step++) await press(tv, "ArrowRight");
         assert.equal(await tv.focused(), "person:edge-5");
@@ -857,7 +857,7 @@ for (const reduced of [false, true]) {
         await press(tv, "ArrowUp", "ArrowUp");
         assert.equal(await tv.focused(), "query");
         await tv.eventually(async () => Math.abs(await tv.page.locator('#browse-search').evaluate(node => node.getBoundingClientRect().top) - 60) < 1, "native field position after returning Up");
-        assert.equal(tv.fake.requests.length, reads, "painting and focus perform no API reads");
+        assert.equal(readsBesidesTitles(tv), reads, "painting and focus perform no API reads");
         await tv.remote(BACK); await showing(tv, "home");
     }, { catalog: new SearchEdgeCatalog(), beforeConnect: tv => {
         new FakeSettings(tv.fake).profile().set(CARD_PRESENTATION_KEY, { poster_size: "compact", caption: "title_metadata" });
@@ -870,6 +870,11 @@ const SAMSUNG_KEYBOARD_TOP = 568;
  * The Samsung keyboard shrinks only the visual viewport: `innerHeight` and `visualViewport.height` drop to 568 while the
  * layout viewport (and every media query) stays 1080 (#536 S95C capture). Resizing the page would move the layout viewport too.
  */
+/** Every read but that of a single title, which a card asks for once the remote rests on it (`TitleAhead`). */
+function readsBesidesTitles(tv: Tv): number {
+    return tv.fake.requests.filter(request => !/^\/catalog\/items\/[^/?]+\?image_size=/.test(request.path)).length;
+}
+
 async function samsungKeyboard(tv: Tv, up: boolean | number): Promise<void> {
     await tv.page.evaluate(keyboard => {
         // Closed, the visible height follows the layout viewport again.
@@ -4348,7 +4353,7 @@ browseTest("Skyline keeps bounded type tabs and a passive marquee whose text fol
     assert.deepEqual(await cardIds(tv, ".browse-nav .browse-button"), ["search", "home", "movies", "series", "for_you", "calendar", "profiles"]);
     const headlines = (): Promise<string[]> => tv.page.locator(".skyline-marquee-layer h1").allTextContents();
     assert.deepEqual(await headlines(), ["Movie 0001"]);
-    const reads = tv.fake.requests.length;
+    const reads = readsBesidesTitles(tv);
     // Pause the page clock so no rest timer can fire between the press and the read: the text must not need one.
     await tv.page.clock.pauseAt(await tv.page.evaluate(() => Date.now()) + 1000);
     await press(tv, "ArrowRight");
@@ -4356,7 +4361,7 @@ browseTest("Skyline keeps bounded type tabs and a passive marquee whose text fol
     // TVFocusMarquee.swift:1262-1264 at silo-apple 85679e7: the foreground replaces the old one with no animation.
     assert.deepEqual(await headlines(), ["Harbor Lights"], "episodes headline with their series, at once and alone");
     await tv.jump(150);
-    assert.equal(tv.fake.requests.length, reads);
+    assert.equal(readsBesidesTitles(tv), reads);
 });
 
 browseTest("a move between Home rows scrolls once and slides the rows there on their own layers without delaying focus", async (tv) => {
