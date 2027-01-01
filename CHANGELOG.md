@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.29.2] - 2027-01-01
+
+### Fixes
+
+- **Home**: Show the full wide card outline and green watched check ([#1448](https://github.com/threadalus/Auger-Tizen/pull/1448), [`91d97021`](https://github.com/threadalus/Auger-Tizen/commit/91d97021))
+
 ## [1.29.1] - 2027-01-01
 
 ### Fixes
