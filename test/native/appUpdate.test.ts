@@ -1,3 +1,4 @@
+import { UPDATE_PUBLIC_KEY } from "../../src/updateKey.ts";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -290,7 +291,8 @@ test("the packed release carries every script, style and language and matches th
     assert.deepEqual(JSON.parse(legacy.toString("utf8")), contents("js/main-legacy.js", "js/main-legacy.css", "js/legacy-dom.js"));
     assert.ok(legacy.length < 16 * 1024 * 1024);
     assert.ok(bin.length < 4 * 1024 * 1024);
-    for (const script of ["js/main.js", "js/main-legacy.js"]) assert.ok(staged(script).includes(`"${manifest.shell}"`), `${script} and its update agree on the shell`);
+    // Talka: the updater is not in the scripts at all (platform.ts).
+    for (const script of ["js/main.js", "js/main-legacy.js"]) assert.ok(!staged(script).includes(`"${manifest.shell}"`) && !staged(script).includes(UPDATE_PUBLIC_KEY), `${script} has no updater`);
 });
 
 test("signing refuses a key the app would not accept", () => {
