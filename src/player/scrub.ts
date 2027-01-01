@@ -93,7 +93,6 @@ export interface Scrub {
     release(direction: "left" | "right"): void;
     /** Forgets a press whose hold has not begun. */
     dropPress(): void;
-    skip(direction: "backward" | "forward"): void;
     select(): void;
     commitHold(): void;
     cancelHold(): void;
@@ -378,7 +377,6 @@ export function mountScrub(host: ScrubHost): Scrub {
         },
         release: arrow.release,
         dropPress: arrow.drop,
-        skip: stepSkip,
         select,
         commitHold: commitHoldSeek,
         cancelHold: cancelHoldSeek,
