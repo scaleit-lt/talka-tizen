@@ -1600,6 +1600,7 @@
  "tv.player.nothingPlaying.between": "Det næste program starter snart.",
  "tv.player.nothingPlaying.body": "Der er intet planlagt på denne kanal. Den starter af sig selv, når der kommer noget.",
  "tv.player.nothingPlaying.title": "Intet afspilles lige nu",
+ "tv.player.rewindUnavailable": "Tilbagespoling er ikke tilgængelig",
  "tv.player.startFailed.nextProgram": "Kanalen fortsætter med det næste program.",
  "tv.player.startFailed.only4K": "Dette program findes kun i 4K og skal konverteres for at kunne afspilles på denne enhed, men 4K-konvertering er slået fra på denne server.",
  "tv.player.startFailed.title": "Dette program kan ikke afspilles lige nu",

@@ -1600,6 +1600,7 @@
  "tv.player.nothingPlaying.between": "Наступна програма скоро почнеться.",
  "tv.player.nothingPlaying.body": "На цьому каналі нічого не заплановано. Відтворення почнеться автоматично, коли щось з’явиться в ефірі.",
  "tv.player.nothingPlaying.title": "Зараз нічого не транслюється",
+ "tv.player.rewindUnavailable": "Перемотування назад недоступне",
  "tv.player.startFailed.nextProgram": "Канал продовжить із наступної програми.",
  "tv.player.startFailed.only4K": "Ця програма доступна лише у 4K, і для цього пристрою її потрібно конвертувати, але конвертування 4K на цьому сервері вимкнено.",
  "tv.player.startFailed.title": "Цю програму зараз не можна відтворити",
