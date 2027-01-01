@@ -47,3 +47,5 @@ What is different, all with Performance Mode off and the look unchanged:
 - `src/ui/titleAhead.ts`: a title is read while the remote rests on its card, so its page opens full. The page is also drawn once on opening instead of twice.
 - At launch the profile page waits up to 30 seconds for the network or a starting server before it shows an error, and the profiles then
   appear by themselves once Silo answers (`load` in `src/ui/profiles.ts`). Auger gives up after about 3 seconds.
+- No `:has()` rule asks about `data-focus` (a 1.28 rule did): every control carries it, so opening one of the top menu's lists restyled all of Home.
+- A move between Home's rows that a new answer interrupts goes on from where it was (`resumeGlide` in `src/ui/skylineScroll.ts`).
