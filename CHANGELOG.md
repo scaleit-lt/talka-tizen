@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.29.3] - 2027-01-01
+
+### Fixes
+
+- **TV**: Correct empty lists, picker sizing and clock handling ([#1449](https://github.com/threadalus/Auger-Tizen/pull/1449), [`9e7d5a19`](https://github.com/threadalus/Auger-Tizen/commit/9e7d5a19))
+- **Playback**: Replace a missing session once before the first picture ([#1445](https://github.com/threadalus/Auger-Tizen/pull/1445), [`06094ea5`](https://github.com/threadalus/Auger-Tizen/commit/06094ea5))
+- **Subtitles**: Skip dialogue when no language is set ([#1450](https://github.com/threadalus/Auger-Tizen/pull/1450), [`513278c9`](https://github.com/threadalus/Auger-Tizen/commit/513278c9))
+
 ## [1.29.2] - 2027-01-01
 
 ### Fixes
