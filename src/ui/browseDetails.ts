@@ -1052,6 +1052,7 @@ export function withDetailsAlert(view: View, state: DetailsState | undefined): V
     const ok = actionButton("alert-ok", translate("detail.watchedError.ok"), dismiss);
     // PersonalStateNoticeAlert: a held change adds the destructive Discard Held Change before OK.
     const discard = alert.held === undefined ? undefined : actionButton("alert-discard", "Discard Held Change", () => state.discardHeld());
+    discard?.element.classList.add("alert-discard");
     const buttons = discard === undefined ? [ok] : [discard, ok];
     // The page behind may hold cached nodes (the episode rail) that later renders reuse, so it is only made inert and
     // covered by a dim layer; centredDialog's own treatment strips focus keys and disables buttons for good.
