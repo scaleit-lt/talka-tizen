@@ -126,12 +126,16 @@ test("Add Profile reads in German and carries lang=de", async () => {
         assert.equal(await tv.page.locator("#create-profile-pin").getAttribute("aria-label"), text("newProfile.pinPlaceholder", "de"));
         assert.equal(await tv.page.locator('[data-focus="shuffle-avatars"]').innerText(), text("profiles.form.shuffleAvatars", "de"));
         assert.equal(await tv.page.locator('[data-focus="preset:0"]').getAttribute("aria-label") ?? await tv.page.locator('[data-focus="preset:0"]').innerText(), text("profiles.avatar.preset", "de", { seed: "1" }));
-        assert.equal(await tv.page.locator('[data-focus="create-child"]').innerText(), `${text("newProfile.child", "de")}: ${text("newProfile.off", "de")}`);
+        assert.equal(await tv.page.locator('[data-focus="create-child"] .settings-row-title').innerText(), text("newProfile.child", "de"));
+        assert.equal(await tv.page.locator('[data-focus="create-child"]').getAttribute("aria-checked"), "false");
         assert.equal(await tv.page.locator("#profile-create-child-detail").innerText(), text("newProfile.childDetail", "de"));
         await tv.page.locator('[data-focus="create-child"]').click();
-        assert.equal(await tv.page.locator('[data-focus="create-child"]').innerText(), `${text("newProfile.child", "de")}: ${text("newProfile.on", "de")}`);
-        assert.equal(await tv.page.locator('[data-focus="create-rating"]').innerText(), `${text("newProfile.rating", "de")}: ${text("newProfile.rating.pg", "de")}`);
-        assert.equal(await tv.page.locator('[data-focus="create-libraries"]').innerText(), `${text("newProfile.restrict", "de")}: ${text("newProfile.on", "de")}`);
+        assert.equal(await tv.page.locator('[data-focus="create-child"] .settings-row-title').innerText(), text("newProfile.child", "de"));
+        assert.equal(await tv.page.locator('[data-focus="create-child"]').getAttribute("aria-checked"), "true");
+        assert.equal(await tv.page.locator('[data-focus="create-rating"] .settings-row-title').innerText(), text("newProfile.rating", "de"));
+        assert.equal(await tv.page.locator('[data-focus="create-rating"] .settings-row-value').innerText(), text("newProfile.rating.pg", "de"));
+        assert.equal(await tv.page.locator('[data-focus="create-libraries"] .settings-row-title').innerText(), text("newProfile.restrict", "de"));
+        assert.equal(await tv.page.locator('[data-focus="create-libraries"]').getAttribute("aria-checked"), "true");
     });
 });
 
@@ -157,6 +161,27 @@ test("in Arabic Add Profile is mirrored: its form leads on the right and its lab
         assert.equal(await tv.page.locator(".profile-create-title").innerText(), text("newProfile.title", "ar"));
         const sides = await tv.page.evaluate(() => ({ preview: document.querySelector(".profile-create-preview")?.getBoundingClientRect().left ?? Number.NaN, controls: document.querySelector(".profile-create-controls")?.getBoundingClientRect().left ?? Number.NaN }));
         assert.ok(sides.preview > sides.controls, `the preview leads on the right: ${JSON.stringify(sides)}`);
+        await tv.page.locator('[data-focus="create-child"]').click();
+        const switchLayout = await tv.page.locator('[data-focus="create-child"]').evaluate(node => {
+            const row = node.getBoundingClientRect();
+            const indicator = node.querySelector<HTMLElement>(".settings-switch")!.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            return { left: indicator.left, expected: row.left + Number.parseFloat(style.paddingLeft), right: indicator.right, rowLeft: row.left };
+        });
+        assert.ok(Math.abs(switchLayout.left - switchLayout.expected) < 1, `the Arabic switch leads the row: ${JSON.stringify(switchLayout)}`);
+        await tv.page.locator('[data-focus="create-rating"]').click();
+        const picker = tv.page.locator('[data-screen="profile-create:picker"]');
+        assert.equal(await picker.getAttribute("dir"), "rtl");
+        assert.equal(await picker.getByRole("dialog").getAttribute("aria-label"), text("newProfile.rating", "ar"));
+        assert.equal(await tv.focused(), "rating:PG");
+        const current = picker.getByRole("radio", { checked: true });
+        assert.equal(await current.innerText(), text("newProfile.rating.pg", "ar"));
+        assert.equal(await current.evaluate(node => {
+            const check = node.querySelector(".settings-checkmark")!.getBoundingClientRect();
+            return check.right < node.getBoundingClientRect().left + node.getBoundingClientRect().width / 2;
+        }), true, "the current option has its checkmark on the left");
+        await tv.remote(10009);
+        assert.equal(await tv.focused(), "create-rating");
     });
 });
 

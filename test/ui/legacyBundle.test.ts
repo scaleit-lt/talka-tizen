@@ -261,6 +261,42 @@ test("a Tizen 8.0 TV loads only the bundle made for it", async () => {
     } finally { await tv.page.context().close(); }
 });
 
+test("the lowered bundle keeps Profile editor settings rows aligned", async () => {
+    const { tv, violations } = await openPackage(ageEngine);
+    try {
+        await signIn(tv);
+        await tv.page.locator('[data-focus="profiles"]').click();
+        await tv.page.locator('[data-focus="switch-profile"]').click();
+        await tv.page.keyboard.press("ArrowDown");
+        await tv.page.keyboard.press("ArrowLeft");
+        await tv.page.locator('[data-focus="manage-profiles"]').click();
+        await tv.page.locator('[data-focus="profile:p-kid"]').click();
+        await tv.page.locator('[data-screen="profile-create"]').waitFor();
+        assert.deepEqual(bundleReads(tv), LEGACY);
+        const layout = await tv.page.locator('[data-focus="edit-requests"]').evaluate(node => {
+            const row = node.getBoundingClientRect();
+            const title = node.querySelector<HTMLElement>(".settings-row-title")!.getBoundingClientRect();
+            const indicator = node.querySelector<HTMLElement>(".settings-switch")!.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            return { display: style.display, titleCenter: title.top + title.height / 2, switchCenter: indicator.top + indicator.height / 2, switchRight: indicator.right,
+                expectedRight: row.right - Number.parseFloat(style.paddingRight) };
+        });
+        assert.equal(layout.display, "flex");
+        assert.ok(Math.abs(layout.titleCenter - layout.switchCenter) < 1, JSON.stringify(layout));
+        assert.ok(Math.abs(layout.switchRight - layout.expectedRight) < 1, JSON.stringify(layout));
+        await tv.page.locator('[data-focus="edit-quality"]').click();
+        assert.equal(await tv.focused(), "quality:1080p");
+        await tv.page.keyboard.press("ArrowDown");
+        const other = tv.page.locator('[role="radio"][aria-checked="false"]:focus');
+        assert.deepEqual(await other.evaluate(node => [getComputedStyle(node).backgroundColor, getComputedStyle(node).color]),
+            ["rgb(244, 244, 247)", "rgb(6, 6, 8)"]);
+        await tv.remote(BACK);
+        assert.equal(await tv.focused(), "edit-quality");
+        assert.deepEqual(violations, []);
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
 async function checkPlayerMenu(page: Page, width: number): Promise<void> {
     const rect = await page.locator(".player-menu").evaluate(node => node.getBoundingClientRect());
     assert.deepEqual([rect.width, rect.right, rect.bottom], width === 570 ? [570, 1760, 764] : [width, 1840, 824]);
