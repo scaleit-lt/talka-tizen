@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.27.2] - 2027-01-01
+
+### Fixes
+
+- **Profiles**: Match Apple TV's new Profile form ([#1410](https://github.com/threadalus/Auger-Tizen/pull/1410), [`894b29f8`](https://github.com/threadalus/Auger-Tizen/commit/894b29f8))
+
+### CI
+
+- **Releases**: Issue the signing certificate with openssl ([#1422](https://github.com/threadalus/Auger-Tizen/pull/1422), [`3c6d5242`](https://github.com/threadalus/Auger-Tizen/commit/3c6d5242))
+
 ## [1.27.1] - 2026-12-31
 
 ### Fixes
