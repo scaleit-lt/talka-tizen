@@ -235,6 +235,26 @@ function optionalBoolean(obj: WireObject, key: string, path: string): boolean | 
     return obj[key] === undefined ? undefined : boolean(obj, key, path);
 }
 
+export type ItemFlags = Pick<Card, "id" | "played" | "favorite" | "watchlist">;
+
+/** Accessible cards and missing IDs are separate lists. Match by ID, never by position. */
+export function decodeEpisodeFlags(value: unknown, ids: readonly string[]): ItemFlags[] {
+    const path = "catalog_items_batch";
+    const obj = object(value, path);
+    const requested = new Set(ids);
+    for (const missing of stringArray(obj, "missing_ids", path)) requested.delete(missing);
+    const flags: ItemFlags[] = [];
+    for (const [index, value] of array(obj, "items", path).entries()) {
+        const at = `${path}.items[${index}]`;
+        const item = object(value, at);
+        const id = string(item, "content_id", at);
+        if (item.type !== "episode" || !requested.delete(id) || item.user_state === undefined) continue;
+        const state = object(item.user_state, `${at}.user_state`);
+        flags.push({ id, played: optionalBoolean(state, "played", at), ...listMembership(item, at) });
+    }
+    return flags;
+}
+
 function decodeCardOverlay(value: unknown, path: string): CardOverlay | undefined {
     if (value === undefined) return undefined;
     const obj = object(value, path);
@@ -729,7 +749,7 @@ export function decodeItemDetail(value: unknown): ItemDetail {
             const compactLabel = compactVersionLabel(format);
             const editionKey = optionalString(version, "edition_key", versionPath);
             const presentationPartIndex = optionalInteger(version, "presentation_part_index", versionPath);
-            return { ...(editionKey === undefined ? {} : { editionKey }), ...(presentationPartIndex === undefined ? {} : { presentationPartIndex }), detailLabel, ...([obj.effective_subtitle_mode, obj.effective_subtitle_language, obj.effective_show_forced_subtitles, obj.effective_subtitle_track_signature].every(field => field === undefined) ? {} : { effectiveSubtitle: decodeSubtitlePreferences(obj, string(obj, "content_id", path), string(version, "file_id", versionPath), undefined) }), fileId: string(version, "file_id", versionPath), effectiveAudioTrackIndex: optionalInteger(version, "effective_audio_track_index", versionPath), durationSeconds: integer(version, "duration", versionPath), audio: decodeAudioTracks(version, versionPath), ...(version.subtitle_tracks === undefined ? {} : { subtitles: decodeCatalogSubtitles(version, versionPath) }), ...(version.audio_tracks === undefined ? {} : { audioMetadata: JSON.stringify(version.audio_tracks) }), ...(label === "" ? {} : { label }), ...(compactLabel === "" ? {} : { compactLabel }), ...(format.resolution === undefined ? {} : { resolution: format.resolution }) };
+            return { ...(editionKey === undefined ? {} : { editionKey }), ...(presentationPartIndex === undefined ? {} : { presentationPartIndex }), detailLabel, ...([obj.effective_subtitle_mode, obj.effective_subtitle_language, obj.effective_subtitle_fallback_language, obj.effective_show_forced_subtitles, obj.effective_subtitle_track_signature].every(field => field === undefined) ? {} : { effectiveSubtitle: decodeSubtitlePreferences(obj, string(obj, "content_id", path), string(version, "file_id", versionPath), undefined) }), fileId: string(version, "file_id", versionPath), effectiveAudioTrackIndex: optionalInteger(version, "effective_audio_track_index", versionPath), durationSeconds: integer(version, "duration", versionPath), audio: decodeAudioTracks(version, versionPath), ...(version.subtitle_tracks === undefined ? {} : { subtitles: decodeCatalogSubtitles(version, versionPath) }), ...(version.audio_tracks === undefined ? {} : { audioMetadata: JSON.stringify(version.audio_tracks) }), ...(label === "" ? {} : { label }), ...(compactLabel === "" ? {} : { compactLabel }), ...(format.resolution === undefined ? {} : { resolution: format.resolution }) };
         }),
         ...decodePlaybackVariants(obj, path),
         watch,

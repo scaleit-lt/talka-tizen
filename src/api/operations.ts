@@ -16,6 +16,7 @@ import {
     decodeDeviceLoginStart,
     decodeProfileCollection,
     decodeProfileEdit,
+    decodeTitleAllowanceCapability,
     decodeProfileSummary,
     type ProfileCreateBody,
     type ProfilePatch,
@@ -43,7 +44,9 @@ import {
 import {
     type CatalogPage,
     decodeCatalogPage,
+    decodePersonalListPage,
     decodeEpisodes,
+    decodeEpisodeFlags,
     decodeHiddenLibraries,
     decodeHomeCapabilities,
     decodeHomeSections,
@@ -78,8 +81,15 @@ import { bandwidthProbeOperations } from "./bandwidthProbeOperations.ts";
 import { audiobookOperations } from "./audiobookOperations.ts";
 import { eventsOperations } from "./eventsOperations.ts";
 import { playbackControlOperations } from "./playbackControlOperations.ts";
+import { remotePlaybackOperations } from "./remotePlaybackOperations.ts";
 
 type Spec<T> = RequestSpec<T>;
+
+export const CATALOG_BATCH_LIMIT = 100;
+function allowanceSegment(id: string): string {
+    if (!id.trim() || id === "." || id === "..") throw new RangeError("Invalid allowance path segment");
+    return encodeURIComponent(id);
+}
 
 function noContent(): undefined {
     return undefined;
@@ -121,6 +131,7 @@ export const operations = {
     ...bandwidthProbeOperations,
     ...eventsOperations,
     ...playbackControlOperations,
+    ...remotePlaybackOperations,
     ...recommendationOperations,
     ...ratingOperations,
     ...profileSectionOperations,
@@ -252,7 +263,7 @@ export const operations = {
         method: "GET", path: "/profiles", retry: "safe",
         decode: value => decodeProfileEdit(value, id, primaryId, verified),
     }),
-    updateProfile: (id: string, patch: ProfilePatch): Spec<undefined> => ({
+    updateProfile: (id: string, patch: ProfilePatch | { subtitle_language: string; subtitle_mode: "always" }): Spec<undefined> => ({
         method: "PATCH", path: `/profiles/${encodeURIComponent(id)}`, successStatus: 200,
         retry: "never", replayAfterRefresh: false, body: { ...patch },
         decode: value => {
@@ -263,6 +274,18 @@ export const operations = {
     deleteProfile: (id: string): Spec<undefined> => ({
         method: "DELETE", path: `/profiles/${encodeURIComponent(id)}`, successStatus: 204,
         retry: "never", replayAfterRefresh: false, decode: noContent,
+    }),
+    titleAllowanceCapability: (): Spec<boolean> => ({
+        method: "GET", path: "/capabilities/title-allowances", retry: "never", decode: decodeTitleAllowanceCapability,
+    }),
+    allowedTitles: (id: string, cursor: string | undefined): Spec<CatalogPage> => ({
+        method: "GET", path: `/profiles/${allowanceSegment(id)}/allowed-titles${query({ limit: 50, cursor })}`,
+        retry: "never", decode: decodePersonalListPage,
+    }),
+    // disallowTitle is naturally idempotent. Check the list after a lost answer instead of sending a second DELETE.
+    disallowTitle: (id: string, itemId: string): Spec<undefined> => ({
+        method: "DELETE", path: `/profiles/${allowanceSegment(id)}/allowed-titles/${allowanceSegment(itemId)}`,
+        successStatus: 204, retry: "never", replayAfterRefresh: false, decode: noContent,
     }),
     /** verifyProfilePIN: non_retryable, every check counts toward the lockout. */
     verifyProfilePin: (profileId: string, pin: string): Spec<ReturnType<typeof decodeProfileVerification>> => ({
@@ -376,6 +399,16 @@ export const operations = {
         retry: "safe",
         decode: decodeCatalogPage,
     }),
+    /** getCatalogItemsBatch is a naturally idempotent read, including after token refresh. */
+    getCatalogItemsBatch: (ids: readonly string[]): Spec<ReturnType<typeof decodeEpisodeFlags>> => {
+        if (!ids.length || ids.length > CATALOG_BATCH_LIMIT || ids.some(id => !id.trim()) || new Set(ids.map(id => id.trim())).size !== ids.length) {
+            throw new RangeError("Expected 1 to 100 unique catalog item IDs");
+        }
+        return {
+            method: "POST", path: "/catalog/items/batch", body: { ids },
+            retry: "safe", replayAfterRefresh: true, decode: value => decodeEpisodeFlags(value, ids),
+        };
+    },
     /** getCatalogItem: a movie, series, season or episode page with the viewer's state. */
     getCatalogItem: (contentId: string, artwork: Readonly<Record<string, string>> = {}): Spec<ItemDetail> => ({
         method: "GET",

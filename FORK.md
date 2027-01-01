@@ -1,6 +1,6 @@
 # Talka for Samsung TV
 
-A modified copy of [Auger](https://github.com/threadalus/Auger-Tizen) v1.23.0 (AGPL-3.0-or-later, with Auger's PLATFORM-EXCEPTION.md), modified
+A modified copy of [Auger](https://github.com/threadalus/Auger-Tizen) v1.40.0 (AGPL-3.0-or-later, with Auger's PLATFORM-EXCEPTION.md), modified
 from December 2026 on. It is not made or supported by the Auger project. If you give the app to someone else, give them this source too.
 
 The name and logo are Talka's own (`assets/brand/render.mjs` draws them). Some technical names stay as they were:
@@ -8,6 +8,10 @@ The name and logo are Talka's own (`assets/brand/render.mjs` draws them). Some t
 - The app's ID on the TV (`AugerTv001.Auger`). A new ID would be a second app on the TV with its own sign-in. For the same reason it cannot sit
   beside Auger: installing one replaces the other.
 - What the app calls itself to Silo (`X-Silo-Client: Auger`), stored keys, file names and code names. That also keeps merges from Auger simple.
+
+Auger's own updater is off (`src/platform.ts` passes neither `openUpdateStore` nor `installUpdate`): it fetches Auger's releases, which would
+put the original in Talka's place. Versions are 2.<Auger's minor>.<ours>, so 2.40.1 is built on Auger 1.40. They are above Auger's, because
+Apps2Samsung compares them by the shared app ID and offers the higher one as an update.
 
 Problem reports are off (`problemReports` in `src/platform.ts`): Auger's go to its developer as public issues, and this is not their app.
 The branch `smooth-home` holds only the fixes, without the name.

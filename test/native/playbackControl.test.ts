@@ -386,6 +386,144 @@ test("PlaybackController connects control socket, sends hello, executes transpor
     rig.controller.destroy();
 });
 
+test("remote starts preserve the server attempt, exact position, alternate-version refusal, and pause", async () => {
+    const rig = await controlRig();
+    await startMovie(rig, {
+        ...MOVIE,
+        startSeconds: 0,
+        allowAlternateVersions: false,
+        remotePlaybackAttemptId: "remote-attempt-1",
+        remoteStartPaused: true,
+        subtitle: { kind: "auto" },
+        subtitleTrackId: "file:42:subtitle:1",
+    });
+    const start = rig.h.fake.requests.find(request => request.path === "/playback/start");
+    assert.equal(start?.body?.playback_attempt_id, "remote-attempt-1");
+    assert.equal(start?.body?.start_position, 0);
+    assert.equal(start?.body?.allow_alternate_versions, false);
+    assert.equal(start?.body?.subtitle_track_id, "file:42:subtitle:1");
+    assert.equal(rig.controller.remoteState()?.subtitleTrackId, "file:42:subtitle:1");
+    assert.equal(rig.h.fake.requests.some(request => request.path.endsWith("/replan")), false);
+    assert.equal(rig.controller.remoteState()?.playbackAttemptId, "remote-attempt-1");
+    assert.equal(rig.controller.remoteState()?.paused, true);
+    rig.controller.destroy();
+});
+
+test("abandoning a remote start waits for the late stream it created to stop, and Try Again uses a new attempt id", async () => {
+    const rig = await controlRig();
+    const request = { ...MOVIE, allowAlternateVersions: false as const, remotePlaybackAttemptId: "remote-attempt-2", remoteStartPaused: true };
+    const hold = rig.h.fake.hold("/playback/start");
+    rig.controller.play(request);
+    await rig.h.clock.advance(0);
+    let released: boolean | undefined;
+    void rig.controller.remoteAbandon("remote-attempt-2").then(value => { released = value; });
+    await rig.h.clock.advance(0);
+    assert.equal(rig.controller.remoteState(), undefined);
+    assert.equal(released, undefined);
+    hold.release();
+    await rig.h.clock.advance(0);
+    assert.equal(released, true);
+    assert.equal(rig.h.fake.requests.filter(entry => entry.method === "DELETE").length, 1);
+
+    rig.controller.play(request);
+    await rig.h.clock.advance(0);
+    const ids = rig.h.fake.requests.filter(entry => entry.path === "/playback/start").map(entry => entry.body?.playback_attempt_id);
+    assert.equal(ids[0], "remote-attempt-2");
+    assert.notEqual(ids[1], "remote-attempt-2");
+    rig.controller.destroy();
+});
+
+test("a start whose answer cannot be read is not reported as released, and a refused one is", async () => {
+    for (const [reply, released] of [[{ status: 200, body: { nonsense: true } }, false], [{ status: 404, body: {} }, true]] as const) {
+        const rig = await controlRig();
+        rig.h.fake.script("/playback/start", reply);
+        rig.controller.play({ ...MOVIE, allowAlternateVersions: false, remotePlaybackAttemptId: "remote-attempt-3" });
+        await rig.h.clock.advance(0);
+        assert.equal(await rig.controller.remoteAbandon("remote-attempt-3"), released);
+        rig.controller.destroy();
+    }
+});
+
+test("a remote stop closes the player at its final position, and is accepted only once the server confirms it", async () => {
+    for (const refused of [false, true]) {
+        const rig = await controlRig();
+        await startMovie(rig);
+        const id = rig.controller.remoteState()?.sessionId;
+        assert.ok(id !== undefined);
+        rig.avplay.tick(42_000);
+        const position = 42;
+        if (refused) rig.h.fake.script(`/playback/${id}`, { status: 403, body: {} });
+        assert.deepEqual(await rig.controller.remoteStop(), { accepted: !refused, sessionId: id, positionSeconds: position });
+        assert.equal(rig.controller.remoteState(), undefined);
+        assert.equal(rig.exits.length, 1);
+        assert.equal(rig.h.fake.requests.filter(entry => entry.method === "DELETE").at(-1)?.body?.position, position);
+        rig.controller.destroy();
+    }
+});
+
+test("remote control pauses, resumes and seeks the real player, and is rejected with nothing playing", async () => {
+    const rig = await controlRig();
+    assert.deepEqual(await rig.controller.remoteControl("pause"), { status: "rejected", error: "no_active_session" });
+    await startMovie(rig, { ...MOVIE, subtitle: { kind: "off" } });
+    assert.equal(rig.controller.remoteState()?.subtitlesOff, true);
+    assert.equal((await rig.controller.remoteControl("pause")).status, "completed");
+    assert.equal(rig.avplay.state, "PAUSED");
+    assert.equal((await rig.controller.remoteControl("unpause")).status, "completed");
+    assert.equal(rig.avplay.state, "PLAYING");
+    const seek = rig.controller.remoteControl("seek", 30);
+    await rig.h.clock.advance(0);
+    assert.equal(rig.avplay.calls.at(-1), "seekTo 30000");
+    rig.avplay.finishSeek();
+    assert.equal((await seek).status, "completed");
+    rig.controller.destroy();
+});
+
+test("a start refused after the player closed leaves no stream, and Try Again does not open paused", async () => {
+    const rig = await controlRig();
+    const request = { ...MOVIE, allowAlternateVersions: false as const, remotePlaybackAttemptId: "remote-attempt-4", remoteStartPaused: true };
+    rig.h.fake.script("/playback/start", { status: 403, body: {} });
+    const held = rig.h.fake.hold("/playback/start");
+    rig.controller.play(request);
+    await rig.h.clock.advance(0);
+    assert.equal(rig.controller.remoteState()?.paused, true);
+    rig.controller.back();
+    held.release();
+    await rig.h.clock.advance(0);
+    assert.equal(await rig.controller.remoteAbandon("remote-attempt-4"), true);
+    rig.controller.play(request);
+    assert.equal(rig.controller.remoteState()?.paused, false);
+    rig.controller.destroy();
+});
+
+test("other screens get what the viewer sees now, not the last callback", async () => {
+    const rig = await controlRig();
+    rig.server.next.push({ durationSeconds: 5400 });
+    await startMovie(rig);
+    rig.avplay.tick(42_000);
+    const shown = rig.controller.remoteState()?.positionSeconds;
+    assert.ok(shown !== undefined);
+    assert.equal(rig.controller.remoteState()?.durationSeconds, 5400, "catching up stops short of the end");
+    const base = shown + 0.3;
+    rig.avplay.positionMs = 42_480;
+    assert.ok(Math.abs((rig.controller.remoteState()?.positionSeconds ?? 0) - base - 0.18) < 0.001, "0.48 s on, less the 0.3 s it takes to reach the viewer");
+    rig.avplay.positionMs = 90_000;
+    assert.ok(Math.abs((rig.controller.remoteState()?.positionSeconds ?? 0) - base) < 0.001, "a load or a seek keeps its own position");
+    rig.avplay.positionMs = 42_480;
+    assert.equal((await rig.controller.remoteControl("pause")).status, "completed");
+    assert.ok(Math.abs((rig.controller.remoteState()?.positionSeconds ?? 0) - base) < 0.001);
+    rig.controller.destroy();
+});
+
+test("the player's clock is mapped to the original file on a stream that starts later in it", async () => {
+    const rig = await controlRig();
+    rig.server.next.push({ timeline: { source_start_seconds: 600, player_start_seconds: 0, timeline_offset_seconds: 600 } });
+    await startMovie(rig, { ...MOVIE, startSeconds: 600 });
+    rig.avplay.tick(6_000);
+    rig.avplay.positionMs = 6_480;
+    assert.ok(Math.abs((rig.controller.remoteState()?.positionSeconds ?? 0) - 606.18) < 0.001);
+    rig.controller.destroy();
+});
+
 test("plain stop sends result before closing and exits; admin terminate stops reconnecting and shows reason", async () => {
     const rig1 = await controlRig();
     const socket1 = await startMovie(rig1);

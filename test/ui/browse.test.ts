@@ -61,7 +61,8 @@ browseTest("collection detail matches measured Apple layout and truncates long c
     assert.equal(await tv.page.locator('.collection-hero .browse-overview').textContent(), "Festival selections");
     assert.equal(await tv.page.locator('.collection-hero .skyline-backdrop').evaluate(node => new URL((node as HTMLImageElement).src).pathname), "/art/festival.svg");
     assert.equal(tv.fake.requests.filter(request => request.path === "/library/12/collections").length, 1);
-    assert.equal(await tv.page.locator('[data-focus="more"]').count(), 0, "older server has no placement");
+    await tv.page.locator('[data-focus="more"]').waitFor({ timeout: 3000 });
+    assert.equal(await tv.page.locator('[data-focus="more"]').count(), 1, "More still shows unavailable places");
     const layout = await tv.page.locator('.collection-detail-grid').evaluate(grid => {
         const rect = (selector: string) => {
             const node = document.querySelector(selector)!;
@@ -130,15 +131,13 @@ browseTest("collection detail preserves server member order across pages without
     const titles = ["Resident Evil", "Fall 2", "Verity"];
     const items = titles.map((title, i) => ({ content_id: `movie:order-${i}`, type: "movie", title }));
     catalog.failNext("/catalog/query", { status: 200, body: { window_cursor: "order-window", items, total: 4, total_exact: true, page: { has_more: true, next_cursor: "order-next" } } });
-    await tv.page.locator('[data-focus="collection:highlights"]').click();
-    await tv.page.locator('.collection-detail-grid .browse-card').first().waitFor();
-    assert.deepEqual(await tv.page.locator('.collection-detail-grid .browse-card-title').allTextContents(), titles);
-    const query = { source: "library_collection", collection_id: "highlights", limit: 60, match: "all" };
-    assert.deepEqual(tv.fake.requests.filter(request => request.body?.source === "library_collection").at(-1)?.body, query);
     catalog.failNext("/catalog/query", { status: 200, body: { window_cursor: "order-window", items: [{ content_id: "movie:order-3", type: "movie", title: "Animals" }], total: 4, total_exact: true, page: { has_more: false } } });
-    await tv.page.locator('[data-focus="next"]').click();
-    await tv.page.locator('[data-focus="movie:order-3"]').waitFor();
-    assert.deepEqual(tv.fake.requests.filter(request => request.body?.source === "library_collection").at(-1)?.body, { ...query, cursor: "order-next" });
+    await tv.page.locator('[data-focus="collection:highlights"]').click();
+    await tv.page.locator('[data-focus="movie:order-3"]').waitFor({ timeout: 5000 });
+    assert.deepEqual(await tv.page.locator('.collection-detail-grid .browse-card-title').allTextContents(), [...titles, "Animals"]);
+    const query = { source: "library_collection", collection_id: "highlights", limit: 60, match: "all" };
+    assert.deepEqual(tv.fake.requests.filter(request => request.body?.source === "library_collection").map(request => request.body),
+        [query, { ...query, cursor: "order-next" }]);
 });
 
 for (const check of ["icon", "title", "badges", "focus"] as const) browseTest(`collection native regression ${check}`, async (tv, catalog) => {
@@ -1265,6 +1264,7 @@ browseTest("a Search box set poster that fails draws DefaultArtwork's film mark 
     assert.equal(await tv.page.locator(`${art} img`).count(), 0);
     const above = await tv.page.locator(`${art} .skyline-progress`).evaluate(node => { const at = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)); });
     assert.equal(above, true, "progress stays above the drawn artwork");
+    assert.deepEqual(await tv.page.locator(`${art} .skyline-progress`).evaluate(node => { const style = getComputedStyle(node); return [style.left, style.right, style.bottom, style.height]; }), ["10px", "10px", "4px", "4px"], "a box set's bar sits lower, clear of its film count");
     // The label and count ignore pointer events, so check paint order: the drawn artwork is the first child and they follow it.
     assert.deepEqual(await tv.page.locator(art).evaluate(node => [...node.children].map(child => child.className.split(" ")[0])), ["default-artwork", "skyline-progress", "box-set-label", "box-set-count"]);
 }, { catalog: new BoxSetCatalog() });
@@ -2864,6 +2864,12 @@ browseTest("S-D2 aggregate watched reconciles visible episodes in both direction
     assert.equal(await tv.page.locator(".browse-episode", { hasText: "Watched" }).count(), 3);
     assert.equal(await tv.page.locator('.browse-episode .browse-card-subtitle', { hasText: 'Watched' }).count(), 0, 'watched state is a badge rather than visible caption text');
     assert.equal(await tv.page.locator('.browse-episode .browse-watched').count(), 3);
+    // Found and read in one step, because a redraw between the two leaves a detached node without styles.
+    assert.deepEqual(await tv.page.evaluate(() => {
+        const node = document.querySelector(".browse-episode .browse-watched")!;
+        const { width, height, top, right, backgroundColor } = getComputedStyle(node);
+        return [width, height, top, right, backgroundColor, getComputedStyle(node.querySelector("svg")!).stroke];
+    }), ["25px", "25px", "9px", "9px", "rgb(0, 188, 125)", "rgb(0, 0, 0)"]);
     await detailsMore(tv);
     await tv.page.getByRole("button", { name: "Mark Season Unwatched", exact: true }).click();
             await tv.eventually(async () => catalog.mutations.length === 1, "aggregate write sent");

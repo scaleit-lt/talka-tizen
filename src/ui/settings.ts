@@ -1,9 +1,10 @@
 import { freezeLines, freezeLogOn, setFreezeLog, slowAnswers } from "../freezeLog.ts";
+import { supportsLive, type LiveTVCapabilities } from "../contracts/v2/liveTV.ts";
 import { mountLiveTest } from "../player/liveTVScreen.ts";
 import type { PlayerPlatform } from "../player/startPlayback.ts";
 import type { NativeSession } from "../session/session.ts";
 import { operations } from "../api/operations.ts";
-import { AUDIO_KEY, AUDIOBOOK_SEEK_BACK_KEY, AUDIOBOOK_SEEK_FORWARD_KEY, AUTO_NEXT_KEY, CARD_PRESENTATION_KEY, HDR_KEY, isSkipKey, QUALITY_KEY, BITRATE_KEY, SEEK_BACK_KEY, SEEK_FORWARD_KEY, SHOW_FORCED_KEY, SUBTITLE_LANGUAGE_KEY, SUBTITLE_MODE_KEY, TITLE_ART_KEY, type SettingValue, type SettingsKey } from "../contracts/v2/settings.ts";
+import { AUDIO_KEY, AUDIOBOOK_SEEK_BACK_KEY, AUDIOBOOK_SEEK_FORWARD_KEY, AUTO_NEXT_KEY, CARD_PRESENTATION_KEY, HDR_KEY, isSkipKey, QUALITY_KEY, BITRATE_KEY, SEEK_BACK_KEY, SEEK_FORWARD_KEY, SHOW_FORCED_KEY, SUBTITLE_PROFILE_KEYS, SUBTITLE_FALLBACK_KEY, SUBTITLE_LANGUAGE_KEY, SUBTITLE_MODE_KEY, TITLE_ART_KEY, type SettingValue, type SettingsKey } from "../contracts/v2/settings.ts";
 import { HELD_CHANGE_MESSAGE, HELD_DISCARD_NEEDS_SERVER_MESSAGE, type PlayerSettingsFlusher } from "../player/playerSettingsFlusher.ts";
 import { STILL_WATCHING_CHOICES, stillWatchingLabel, type StillWatchingPreference } from "../player/stillWatchingGuard.ts";
 import { FocusHost, type FocusItem, type FocusTarget, type Zone } from "./browseFocus.ts";
@@ -17,10 +18,12 @@ import { acknowledgementsDocument } from "./acknowledgements.ts";
 import type { EpisodeSpoilerPreferences } from "./episodeSpoilers.ts";
 import type { ThemeMusicMode, ThemeMusicPreferences } from "./themeMusicPreferences.ts";
 import type { AppLanguagePreferences } from "./appLanguagePreferences.ts";
-import { settingsRows, rowValue, rowEdit, BUFFERING_ROW_ID, CHANNEL_LOGOS_ROW_ID, type Choice, type SettingsRow } from "./settingsRows.ts";
+import { liveBufferRow, settingsRows, rowValue, rowEdit, BUFFERING_ROW_ID, CHANNEL_LOGOS_ROW_ID, type Choice, type SettingsRow } from "./settingsRows.ts";
 import { APPEARANCE_KEY, BRIGHTNESS_KEY, BUFFERING_MODE_KEY } from "../contracts/v2/settingsRows.ts";
 import { qrCode } from "./qr.ts";
 import { profileMenuAvatar } from "./navigationAvatar.ts";
+import { askToPlayChannel } from "./watchPartyChannel.ts";
+import type { WatchPartyHub } from "./watchPartyHub.ts";
 import { centredDialog } from "./confirmationDialog.ts";
 import { menuIcon, navigationIcon } from "./navigationIcon.ts";
 import { decodeAppearance, type SubtitleAppearance, type SubtitleBrightness, type SubtitleRange } from "../contracts/v2/subtitles.ts";
@@ -39,6 +42,7 @@ import { textLanguage, translate, translateTv, type MessageKey } from "../i18n/t
 import { heldSelect } from "./selectRelease.ts";
 import { mountRowsEditor, type HomePreferences, type RowsEditorPage } from "./rowsEditor.ts";
 import type { HomeSection, UserLibrary } from "../contracts/v2/catalog.ts";
+import type { ReleaseCheck } from "../updateCheck.ts";
 import type { ProfileSectionsScope } from "../contracts/v2/profileSections.ts";
 import { buildDiagnosticsReportUrl, DIAGNOSTICS_CATEGORIES, type DiagnosticsCategory, DiagnosticsCollector, type DiagnosticsSendResult, formatDeviceDetails, sendDiagnosticsReportFor } from "../diagnostics.ts";
 
@@ -54,12 +58,13 @@ type Category = keyof typeof CATEGORIES;
 const FEATURE_TITLES = { watchParty: "settings.general.watchPartyTitle" } as const satisfies Record<ExperimentalFeature, MessageKey>;
 /** First sentence of SettingsViewModel.hdrFooterText (136-143), without "without Dolby Vision". The tvOS original-file sentence is omitted. */
 const HDR_FOOTER = "With HDR off, videos the server converts for this device are sent in SDR.";
+const leavePartyMessage = (party: WatchPartyHub): string => translate(party.state.room?.selfRole === "host" ? "settings.general.watchPartyOffHostMessage" : "settings.general.watchPartyOffGuestMessage");
 const LAUNCH_CHOICES = [["automatic", "settings.profileLaunch.automatic"], ["askEveryLaunch", "settings.profileLaunch.askEveryLaunch"], ["afterOneHour", "settings.profileLaunch.afterOneHour"], ["afterTwelveHours", "settings.profileLaunch.afterTwelveHours"]] as const satisfies readonly (readonly [LaunchBehavior, MessageKey])[];
 /** Apple scrolls its Acknowledgements document by remote presses while the document holds focus. */
 const DOCUMENT_STEP = 160;
-type Picker = "audio" | "quality" | "bitrate" | "seek-back" | "seek-forward" | "audiobook-seek-back" | "audiobook-seek-forward" | "subtitle-language";
-const PICKER_KEYS = { audio: AUDIO_KEY, quality: QUALITY_KEY, bitrate: BITRATE_KEY, "seek-back": SEEK_BACK_KEY, "seek-forward": SEEK_FORWARD_KEY, "audiobook-seek-back": AUDIOBOOK_SEEK_BACK_KEY, "audiobook-seek-forward": AUDIOBOOK_SEEK_FORWARD_KEY, "subtitle-language": SUBTITLE_LANGUAGE_KEY } as const;
-const PICKER_LABELS = { audio: "settings.control.audioLanguage", quality: "settings.control.resolution", bitrate: "settings.control.bitrate", "seek-back": "settings.control.skipBack", "seek-forward": "settings.control.skipForward", "audiobook-seek-back": "settings.control.skipBack", "audiobook-seek-forward": "settings.control.skipForward", "subtitle-language": "settings.control.language" } as const satisfies Record<Picker, MessageKey>;
+type Picker = "audio" | "quality" | "bitrate" | "seek-back" | "seek-forward" | "audiobook-seek-back" | "audiobook-seek-forward" | "subtitle-language" | "subtitle-fallback-language";
+const PICKER_KEYS = { audio: AUDIO_KEY, quality: QUALITY_KEY, bitrate: BITRATE_KEY, "seek-back": SEEK_BACK_KEY, "seek-forward": SEEK_FORWARD_KEY, "audiobook-seek-back": AUDIOBOOK_SEEK_BACK_KEY, "audiobook-seek-forward": AUDIOBOOK_SEEK_FORWARD_KEY, "subtitle-language": SUBTITLE_LANGUAGE_KEY, "subtitle-fallback-language": SUBTITLE_FALLBACK_KEY } as const;
+const PICKER_LABELS = { audio: "settings.control.audioLanguage", quality: "settings.control.resolution", bitrate: "settings.control.bitrate", "seek-back": "settings.control.skipBack", "seek-forward": "settings.control.skipForward", "audiobook-seek-back": "settings.control.skipBack", "audiobook-seek-forward": "settings.control.skipForward", "subtitle-language": "settings.control.language", "subtitle-fallback-language": "settingsManifest.playback.subtitle_fallback_language.label" } as const satisfies Record<Picker, MessageKey>;
 const pickerLabel = (picker: Picker): string => translate(PICKER_LABELS[picker]);
 /** Apple titles the skip pickers by media kind (`skipIntervalPickerTitle`) while their rows keep the short "Skip Back" and "Skip Forward". */
 const SKIP_PICKER_TITLES = { "seek-back": "settings.skipIntervals.picker.videoBack", "seek-forward": "settings.skipIntervals.picker.videoForward", "audiobook-seek-back": "settings.skipIntervals.picker.audiobookBackApple", "audiobook-seek-forward": "settings.skipIntervals.picker.audiobookForwardApple" } as const satisfies Partial<Record<Picker, MessageKey>>;
@@ -67,13 +72,16 @@ const pickerTitle = (picker: Picker): string => translate(picker in SKIP_PICKER_
 const BITRATE_CHOICES = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
 type DialogChoice =
     | { readonly kind: "picker"; readonly picker: Picker }
+    | { readonly kind: "always-on"; readonly picker: "subtitle-language" }
     | { readonly kind: "row-picker"; readonly row: SettingsRow }
     | { readonly kind: "language"; readonly preferences: AppLanguagePreferences }
     | { readonly kind: "still-watching"; readonly preference: StillWatchingPreference }
+    | { readonly kind: "leave-watch-party"; readonly party: WatchPartyHub; readonly features: ExperimentalFeatures }
     | { readonly kind: "launch"; readonly launch: ProfileLaunch }
     | { readonly kind: "playback-reset" | "appearance-reset" | "diagnostics-send" | "diagnostics-qr" | "privacy" | "sign-out" | "acknowledgements" };
 type SettingsDialog = DialogChoice & { readonly returnFocus: FocusTarget; readonly paneTop: number };
-export interface SettingsActions { readonly livePlatform?: PlayerPlatform | undefined; readonly openNotInterested: () => void; readonly showAudiobooks?: ShowAudiobooks; /** Whether this Profile can watch Live TV now. */ readonly liveTV?: () => boolean; readonly stillWatching?: StillWatchingPreference; readonly playerSettings?: PlayerSettingsFlusher; readonly profileName: string; readonly profileAvatarUrl?: string | undefined; readonly profileAvatarText?: string | undefined; readonly accountName?: string | undefined; readonly switchProfile: () => void; readonly signOut?: () => void; readonly serverName?: string | undefined; readonly switchServer?: (back: () => void) => void; /** True when this sign-out removes the saved server. Unreadable account lists return false. */ readonly removesServer?: () => boolean; /** Home and library pages whose rows Appearance customizes, and each page's rows as last loaded for artwork. */ readonly homeRows?: { readonly libraries: () => readonly UserLibrary[]; readonly sections: (scope: ProfileSectionsScope) => readonly HomeSection[] } }
+export interface UpdateActions { readonly check: (signal: AbortSignal) => Promise<ReleaseCheck>; readonly offer: (version: string) => void }
+export interface SettingsActions { readonly watchParty?: WatchPartyHub | undefined; readonly updates?: UpdateActions; readonly livePlatform?: PlayerPlatform | undefined; readonly openNotInterested: () => void; readonly showAudiobooks?: ShowAudiobooks; readonly liveTV?: () => LiveTVCapabilities | undefined; readonly stillWatching?: StillWatchingPreference; readonly playerSettings?: PlayerSettingsFlusher; readonly profileName: string; readonly profileAvatarUrl?: string | undefined; readonly profileAvatarText?: string | undefined; readonly accountName?: string | undefined; readonly switchProfile: () => void; readonly signOut?: () => void; readonly serverName?: string | undefined; readonly switchServer?: (back: () => void) => void; /** True when this sign-out removes the saved server. Unreadable account lists return false. */ readonly removesServer?: () => boolean; /** Home and library pages whose rows Appearance customizes, and each page's rows as last loaded for artwork. */ readonly homeRows?: { readonly libraries: () => readonly UserLibrary[]; readonly sections: (scope: ProfileSectionsScope) => readonly HomeSection[] } }
 export interface SettingsScreen { destroy(): void; resume(): void }
 
 function settingsChevron(): SVGSVGElement {
@@ -133,12 +141,30 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     let offersNotInterested = false;
     const capability = new AbortController();
     let activeDialog: SettingsDialog | undefined;
+    let declinedAlwaysOn = false;
+    let behaviorOpenedAt = -Infinity;
     let previewRange: SubtitleRange = "sdr";
     let pendingPlaybackReset: SettingsKey[] = [];
+    let dismissChannelQuestion: (() => void) | undefined;
     let closeLiveTest: (() => void) | undefined;
     let diagnosticsSending = false;
     let diagnosticsStatus: { readonly kind: "ok" | "error"; readonly text: string } | undefined;
     const diagnosticsSendController = new AbortController();
+    let updateStatus: "checking" | "current" | "failed" | undefined;
+    const updateController = new AbortController();
+    const checkForUpdate = async (updates: UpdateActions): Promise<void> => {
+        if (updateStatus === "checking") return;
+        const show = (next: typeof updateStatus): void => {
+            updateStatus = next;
+            if (category === "supportAbout") render(host.focused());
+        };
+        show("checking");
+        const found = await updates.check(updateController.signal);
+        if (torn) return;
+        show(typeof found === "string" ? found : undefined);
+        // The viewer may have moved on by now.
+        if (typeof found !== "string" && category === "supportAbout" && activeDialog === undefined && !container.hidden && !document.hidden) updates.offer(found.version);
+    };
     let paneSnapshot: HTMLElement | undefined;
     let languageRead = false;
     let torn = false;
@@ -168,6 +194,12 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         });
     };
     const state = new SettingsState(session, () => { if (rowsEditor === undefined) render(); else rowsEditor.refresh(); });
+    const refreshAppearance = async (): Promise<void> => {
+        if (document.hidden || container.hidden || category !== "appearance") return;
+        const checked = await state.refreshAdvisoryAge();
+        if (checked !== undefined) paneSnapshot?.querySelector('[data-focus="advisory-age"]')?.setAttribute("aria-checked", String(checked));
+    };
+    document.addEventListener("visibilitychange", refreshAppearance);
     const connection = new ConnectionSpeed(session, () => { if (!torn) render(host.focused()); });
     const stopSpoilers = spoilers?.subscribe(() => { if (!torn) render(host.focused()); }) ?? (() => undefined);
     const stopPlayerSettings = actions?.playerSettings?.subscribe(() => {
@@ -178,6 +210,12 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     const stopPlayerSettingsCommit = actions?.playerSettings?.onCommit(() => {
         if (!torn && !heldBusy && !state.busy && state.loaded && state.error === undefined) void state.load();
     }) ?? (() => undefined);
+    const stopWatchParty = actions?.watchParty?.subscribe(({ room }) => {
+        if (activeDialog?.kind !== "leave-watch-party") return;
+        if (room === undefined) dismissDialog(activeDialog);
+        // A redraw would drop a Select held on one of the buttons.
+        else container.querySelector("#settings-leave-watch-party-message")!.textContent = leavePartyMessage(activeDialog.party);
+    });
     const stopThemeMusic = themeMusic?.subscribe(() => { if (!torn) render(host.focused()); }) ?? (() => undefined);
     const stopDiagnostics = diagnosticsCollector.subscribe(() => { if (!torn && category === "supportAbout") render(host.focused()); });
     // A language change repaints Settings, but not under a held Select: it waits for the release, as Browse's reconcileLanguage does.
@@ -202,6 +240,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     const destroy = (): void => {
         if (torn) return;
         torn = true;
+        dismissChannelQuestion?.();
         closeLiveTest?.();
         rowsEditor?.destroy();
         capability.abort();
@@ -209,11 +248,14 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         stopSpoilers();
         stopPlayerSettings();
         stopPlayerSettingsCommit();
+        stopWatchParty?.();
         stopThemeMusic();
         stopAppLanguage();
         stopDiagnostics();
         diagnosticsSendController.abort();
+        updateController.abort();
         document.removeEventListener("keyup", onKeyUp);
+        document.removeEventListener("visibilitychange", refreshAppearance);
         launchController.abort();
         stopAuthority();
         state.stop();
@@ -237,9 +279,10 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     };
     const dismissDialog = (dialog: SettingsDialog): boolean => {
         if (torn || activeDialog !== dialog) return false;
-        if ((dialog.kind === "playback-reset" || dialog.kind === "appearance-reset") && state.busy) return false;
+        if ((dialog.kind === "playback-reset" || dialog.kind === "appearance-reset" || dialog.kind === "always-on") && state.busy) return false;
         if (dialog.kind === "diagnostics-send" && diagnosticsSending) return false;
         if (dialog.kind === "playback-reset") pendingPlaybackReset = [];
+        if (dialog.kind === "always-on") state.dismissAlwaysOn();
         activeDialog = undefined;
         render(dialog.returnFocus);
         return true;
@@ -250,6 +293,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     };
     const enterPane = (): void => {
         const first = container.querySelector<HTMLElement>('.settings-pane [data-focus]:not([aria-disabled="true"])');
+        behaviorOpenedAt = first?.dataset.focus === "subtitle-mode" ? performance.now() : -Infinity;
         if (first?.dataset.focus !== undefined) render({ zone: "settings-rows", key: first.dataset.focus });
     };
     const onKey = (event: KeyboardEvent): void => {
@@ -273,8 +317,29 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         }
     };
     container.addEventListener("keydown", onKey, true);
+    const subtitleLanguageLabel = (key: typeof SUBTITLE_LANGUAGE_KEY | typeof SUBTITLE_FALLBACK_KEY, alwaysOn = false) => {
+        const names = (alwaysOn || state.explicit.has(SUBTITLE_FALLBACK_KEY)) && typeof Intl.DisplayNames === "function"
+            ? new Intl.DisplayNames([textLanguage()], { type: "language" }) : undefined;
+        return (value: string | null): string => {
+            if (value === null) return translate(key === SUBTITLE_FALLBACK_KEY ? "settingsManifest.playback.subtitle_fallback_language.unsetLabel" : "settingsManifest.playback.subtitle_language.unsetLabel");
+            try { return names?.of(value) ?? value; }
+            catch { return value; }
+        };
+    };
     const openPicker = (next: Picker): void => {
         openDialog({ kind: "picker", picker: next }, rowFocus(next));
+    };
+    const chooseAlwaysOn = async (): Promise<void> => {
+        // TVSubtitleSettingsView.chooseAlwaysOn: after Back or a failed read the next press can reach Off.
+        const declined = declinedAlwaysOn;
+        declinedAlwaysOn = false;
+        if (state.effective.get(SUBTITLE_LANGUAGE_KEY)?.value) return state.save(SUBTITLE_MODE_KEY, "always");
+        if (declined) return state.save(SUBTITLE_MODE_KEY, "off");
+        await state.checkSubtitleLanguage();
+        if (torn || host.focused()?.key !== "subtitle-mode") return;
+        if (state.effective.get(SUBTITLE_LANGUAGE_KEY)?.value) return state.save(SUBTITLE_MODE_KEY, "always");
+        declinedAlwaysOn = true;
+        if (!state.error) openDialog({ kind: "always-on", picker: "subtitle-language" }, rowFocus("subtitle-mode"));
     };
     const blocked = (key: string): boolean => state.busy || (state.canRetry && key !== "retry" && key !== state.errorRow);
     const homePreferences: HomePreferences = {
@@ -456,9 +521,6 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         }
         card.append(...content);
         if (name !== "settings:privacy" && name !== "settings:diagnostics-qr") {
-            // TVSettingsComponents.preferredCardHeight: 158 + 72 per plain option, less the one-line header and padding.
-            // Sizing the list, not the card, lets a title that wraps make the card taller.
-            if (content.length === 1 && zone !== "settings-launch") list.style.height = (72 * controls.length - 19.25) + "px";
             const hint = el("span", "settings-picker-hint");
             const icon = el("span", "", "↩︎"); icon.setAttribute("aria-hidden", "true");
             hint.append(icon, el("span", "", translate("settings.picker.backToClose")));
@@ -483,7 +545,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         }, [{ id: zone, layout: "column", items: controls }], { zone, key: selected?.key ?? "" });
     };
 
-    const showResetDialog = (dialog: SettingsDialog, options: {
+    const showConfirmation = (dialog: SettingsDialog, options: {
         readonly name: string;
         readonly id: string;
         readonly title: string;
@@ -499,20 +561,27 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             id: options.id,
             title: options.title,
             message: options.message,
-            ...(state.busy ? { status: state.loaded ? translate("settings.saving") : "Loading settings…" } : {}),
-            ...(state.error === undefined ? {} : { problem: state.error }),
+            ...(dialog.kind !== "leave-watch-party" && state.busy ? { status: state.loaded ? translate("settings.saving") : "Loading settings…" } : {}),
+            ...(dialog.kind === "leave-watch-party" || state.error === undefined ? {} : { problem: state.error }),
             buttons: controls.map(control => control.element),
             destructive: options.confirm.element,
             behind: background === undefined ? [] : [background],
         }), [{ id: "settings-confirm", layout: "row", skipDisabled: true, items: controls }], { zone: "settings-confirm", key: options.cancel.key });
     };
 
-    const renderPicker = (dialog: Extract<SettingsDialog, { kind: "picker" }>): void => {
+    const renderPicker = (dialog: Extract<SettingsDialog, { kind: "picker" | "always-on" }>): void => {
         const picker = dialog.picker;
+        const alwaysOn = dialog.kind === "always-on";
+        const title = alwaysOn ? translate("settings.subtitles.chooseLanguageTitle") : pickerTitle(picker);
         const key = PICKER_KEYS[picker];
         const stored = state.stored(key);
         const controls: FocusItem[] = [];
-        const content: HTMLElement[] = [el("h1", "browse-title", pickerTitle(picker)), ...feedback()];
+        const content: HTMLElement[] = [el("h1", "browse-title", title), ...feedback()];
+        const finishAlwaysOn = (): void => {
+            if (torn || activeDialog !== dialog) return;
+            if (state.canRetry) container.querySelector<HTMLElement>('.settings-modal [data-focus="retry"]')?.focus();
+            else if (state.error === undefined && dismissDialog(dialog)) declinedAlwaysOn = false;
+        };
         if (picker === "audio") {
             const current = state.audioSelection;
             content.push(el("p", "browse-text", state.scope(key) === "profile_device" ? "This TV. Library and series choices can take priority." : "Profile default. Device, library and series choices can take priority."));
@@ -522,11 +591,18 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                 item.element.setAttribute("aria-checked", String(current === value));
                 controls.push(item);
             }
-        } else if (picker === "subtitle-language") {
-            const current = state.subtitleProfileValue(SUBTITLE_LANGUAGE_KEY);
-            const choices: readonly Choice[] = [[null, translate("settingsManifest.playback.subtitle_language.unsetLabel")], ...state.subtitleOptions.map(value => [value, value] as const)];
-            for (const [value, text] of choices) {
+        } else if (key === SUBTITLE_LANGUAGE_KEY || key === SUBTITLE_FALLBACK_KEY) {
+            const current = alwaysOn ? undefined : state.subtitleProfileValue(key);
+            const options = state.subtitleOptions(key);
+            const choices = alwaysOn ? options : [null, ...options];
+            const label = subtitleLanguageLabel(key, alwaysOn);
+            for (const value of choices) {
+                const text = label(value);
                 const item = button(`${picker}:${value ?? "none"}`, text, () => {
+                    if (alwaysOn && value !== null) {
+                        void state.setAlwaysOn(value).then(finishAlwaysOn);
+                        return;
+                    }
                     if (current === value) { dismissDialog(dialog); return; }
                     void commit(dialog, key, value);
                 });
@@ -560,13 +636,16 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             controls.unshift(noLimit);
         }
         // Apple's skip-interval pickers list only the seven choices, with no row to clear a stored one (TVPlaybackSettingsView, silo-apple 648091a7, line 556).
-        if (picker !== "subtitle-language" && !isSkipKey(key) && (state.scope(key) === "profile_device" || stored?.isSet)) {
+        if (key !== SUBTITLE_LANGUAGE_KEY && key !== SUBTITLE_FALLBACK_KEY && !isSkipKey(key) && (state.scope(key) === "profile_device" || stored?.isSet)) {
             const reset = button("reset", state.scope(key) === "profile_device" ? translate("settings.profileSettings.useRow") : "Use inherited default", () => { void commit(dialog, key, undefined); });
             if (state.scope(key) === "profile_device") { reset.element.setAttribute("role", "radio"); reset.element.setAttribute("aria-checked", String(stored?.isSet !== true)); }
             controls.unshift(reset);
         }
-        controls.push(...retryButton());
-        showModal(dialog, `settings:${picker}`, pickerTitle(picker), content, controls);
+        if (!alwaysOn) controls.push(...retryButton());
+        else if (state.canRetry || (state.busy && host.focused()?.key === "retry")) {
+            controls.push(button("retry", translate("common.retry"), () => { void state.retry().then(finishAlwaysOn); }));
+        }
+        showModal(dialog, `settings:${picker}`, title, content, controls);
     };
 
     const renderAcknowledgements = (dismiss: () => void): void => {
@@ -592,6 +671,22 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     const renderDialog = (dialog: SettingsDialog): void => {
         const dismiss = (): void => { dismissDialog(dialog); };
         switch (dialog.kind) {
+        case "leave-watch-party": {
+            const title = translate("watchParty.options.leave");
+            showConfirmation(dialog, {
+                name: "settings:leave-watch-party",
+                id: "settings-leave-watch-party",
+                title,
+                message: leavePartyMessage(dialog.party),
+                cancel: actionButton("cancel-leave", translate("common.cancel"), dismiss),
+                confirm: actionButton("confirm-leave", title, () => {
+                    if (activeDialog !== dialog || torn) return;
+                    dialog.features.setEnabled("watchParty", false);
+                    dialog.party.leave();
+                }),
+            });
+            return;
+        }
         case "playback-reset": {
             const confirm = button("confirm-playback-reset", translate("settings.subtitles.resetConfirm"), () => {
                 if (state.busy) return;
@@ -600,7 +695,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             });
             const cancel = actionButton("cancel-playback-reset", translate("common.cancel"), dismiss);
             if (state.busy) cancel.element.setAttribute("aria-disabled", "true");
-            showResetDialog(dialog, {
+            showConfirmation(dialog, {
                 name: "settings:reset-playback",
                 id: "settings-reset-playback",
                 title: translate("settings.playback.resetForDeviceConfirmTitle"),
@@ -620,7 +715,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             });
             const cancel = actionButton("cancel", translate("common.cancel"), dismiss);
             if (state.busy) cancel.element.setAttribute("aria-disabled", "true");
-            showResetDialog(dialog, {
+            showConfirmation(dialog, {
                 name: "settings:reset-appearance",
                 id: "settings-reset-appearance",
                 title: translate("settings.subtitles.resetStyleTitle"),
@@ -763,7 +858,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                 return item;
             });
             if (row.member === undefined && state.scope(row.key) === "profile_device") {
-                const reset = button("reset-row", translate("settings.profileSettings.useRow"), () => {
+                const reset = button("reset-row", row.resetLabel ?? translate("settings.profileSettings.useRow"), () => {
                     void serializePlayerSetting(row.key, () => state.reset(row.key)).then(finishEdit);
                 });
                 const inherited = unsettled === undefined && state.stored(row.key)?.isSet !== true;
@@ -849,6 +944,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         }
         case "acknowledgements":
             return renderAcknowledgements(dismiss);
+        case "always-on":
         case "picker":
             return renderPicker(dialog);
         }
@@ -856,7 +952,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     };
 
     function render(focus?: FocusTarget): void {
-        if (torn || closeLiveTest) return;
+        if (torn || closeLiveTest || dismissChannelQuestion) return;
         repaintAfterRelease = false;
         if (activeDialog !== undefined) {
             renderDialog(activeDialog);
@@ -966,7 +1062,11 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             captions.set("freeze-log", "Notes where the app stands still. Kept on this TV until the app closes, never sent.");
             const platform = actions?.livePlatform;
             const play = (): void => {
-                if (!platform) return;
+                if (!platform || dismissChannelQuestion) return;
+                if (actions.watchParty?.state.room !== undefined) {
+                    dismissChannelQuestion = askToPlayChannel(container, host, actions.watchParty, play, () => { dismissChannelQuestion = undefined; });
+                    return;
+                }
                 host.stop();
                 container.hidden = true;
                 closeLiveTest = mountLiveTest(root, session, platform, () => {
@@ -1052,6 +1152,15 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             const policy = actionButton("privacy", translate("settings.about.privacyPolicy"), () => openDialog({ kind: "privacy" }, rowFocus("privacy")));
             const item = actionButton("acknowledgements", translate("settings.about.acknowledgements"), () => openDialog({ kind: "acknowledgements" }, rowFocus("acknowledgements")));
             body.append(el("h3", "settings-section-header", translate("settings.about.headerTv")), info(translate("settings.about.appVersion"), APP_VERSION));
+            const updates = actions?.updates;
+            if (updates !== undefined) {
+                const check = actionButton("check-updates", "Check for Updates", () => { void checkForUpdate(updates); });
+                check.element.classList.add("settings-server-action");
+                check.element.prepend(navigationIcon("retry"));
+                if (updateStatus !== undefined) check.element.append(el("span", "settings-row-value", { checking: "Checking…", current: "Up to Date", failed: "Couldn’t Check" }[updateStatus]));
+                rows.push(check);
+                body.appendChild(check.element);
+            }
             serverAction(policy, "privacy", "qr");
             serverAction(item, "credits", "document");
         }
@@ -1134,12 +1243,13 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         }
         const addChoice = (row: SettingsRow): void => {
             const unsettled = row.member === undefined ? actions?.playerSettings?.unsettledValue(row.key) : undefined;
-            const value = unsettled !== undefined ? unsettled : rowValue(row, state);
+            const currentValue = () => unsettled !== undefined ? unsettled : rowValue(row, state);
+            const value = currentValue();
             const isToggle = row.id === "advisory-age" || row.id === "skip-recaps" || row.id === CHANNEL_LOGOS_ROW_ID || row.member === "textOutline";
             const cycle = row.id === "poster-size" || row.member === "position";
             const item = button(row.id, row.title, () => {
                 if (row.id === "poster-size" && state.effective.get(row.key)?.source === "profile_device") return;
-                if (isToggle) { void state.save(row.key, rowEdit(row, value !== true, state)); return; }
+                if (isToggle) { void state.save(row.key, rowEdit(row, currentValue() !== true, state)); return; }
                 if (cycle) {
                     const next = row.choices[(row.choices.findIndex(([choice]) => choice === value) + 1) % row.choices.length];
                     if (next) void state.save(row.key, rowEdit(row, next[0], state));
@@ -1149,7 +1259,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             });
             item.element.replaceChildren(el("span", "settings-row-title", row.title));
             const backgroundOff = (row.member === "backgroundOpacity" || row.member === "backgroundColor") && rowValue({ ...row, member: "backgroundStyle" }, state) !== "box";
-            const text = row.choices.find(([choice]) => choice === value)?.[1] ?? String(value);
+            const text = row.valueLabel ?? row.choices.find(([choice]) => choice === value)?.[1] ?? String(value);
             if (isToggle || row.id === "skip-credits") {
                 toggle(item, value === true);
             } else if (cycle) {
@@ -1323,6 +1433,12 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         }
         const bufferingRow = choices.find(row => row.id === BUFFERING_ROW_ID);
         if (bufferingRow !== undefined) addChoice(bufferingRow);
+        const live = category === "playback" && state.loaded ? actions?.liveTV?.() : undefined;
+        const liveBuffer = live && supportsLive(live) ? liveBufferRow(state, live.liveBufferDefaultSeconds) : undefined;
+        if (liveBuffer) {
+            addChoice(liveBuffer);
+            captions.set(liveBuffer.id, translate("settings.liveBuffer.help"));
+        }
         // The server's default mode is Automatically; Never ignores the limit (SettingsViewModel.learnedConnectionLimitText).
         const learned = category === "playback" && state.effective.get(BUFFERING_MODE_KEY)?.value !== "never" ? connection.learnedLimit : undefined;
         if (learned !== undefined) {
@@ -1330,9 +1446,9 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             const item = button("learned-limit", text, () => {
                 void connection.resetLearnedLimit().then(cleared => {
                     if (!cleared || torn) return;
-                    // The row is gone, so focus moves to the row above it only if it is still on Reset (TVPlaybackSettingsView.swift:116-124).
+                    // The row is gone, so focus moves to the row above it only if it is still on Reset (TVPlaybackSettingsView.swift:193-202).
                     const focused = host.focused();
-                    render(focused?.key === "learned-limit" ? { zone: "settings-rows", key: bufferingRow === undefined ? "bitrate" : BUFFERING_ROW_ID } : focused);
+                    render(focused?.key === "learned-limit" ? { zone: "settings-rows", key: liveBuffer?.id ?? bufferingRow?.id ?? "bitrate" } : focused);
                 });
             });
             item.element.replaceChildren(el("span", "settings-row-title", text), el("span", "settings-row-value", translate("settings.learnedLimit.reset")));
@@ -1377,44 +1493,69 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             body.append(...nodes);
             rows.push(item);
         }
-        if (category === "subtitles" && state.loaded) {
-            const language = state.definitions.some(def => def.key === SUBTITLE_LANGUAGE_KEY);
-            const mode = state.definitions.some(def => def.key === SUBTITLE_MODE_KEY);
-            const forced = state.definitions.some(def => def.key === SHOW_FORCED_KEY);
-            if (language || mode || forced) {
+        if (category === "subtitles") {
+            const language = state.loaded && state.definitions.some(def => def.key === SUBTITLE_LANGUAGE_KEY);
+            const mode = state.loaded && state.definitions.some(def => def.key === SUBTITLE_MODE_KEY);
+            const forced = state.loaded && state.definitions.some(def => def.key === SHOW_FORCED_KEY);
+            const fallback = state.explicit.has(SUBTITLE_FALLBACK_KEY);
+            if (language || mode || forced || fallback) {
                 body.appendChild(el("h3", "settings-section-header", translate("settings.subtitles.tvHeader.profile")));
-                if (language) {
-                    const value = state.subtitleProfileValue(SUBTITLE_LANGUAGE_KEY);
-                    const item = button("subtitle-language", pickerLabel("subtitle-language"), () => openPicker("subtitle-language"));
-                    item.element.append(el("span", "settings-row-value", typeof value === "string" ? value : translate("settingsManifest.playback.subtitle_language.unsetLabel")), settingsChevron());
-                    rows.push(item);
-                }
-                if (mode) {
+                const addBehavior = (): void => {
                     const title = translate("settings.control.behavior");
                     const modes: readonly Choice[] = [["off", translate("options.off")], ["auto", translate("options.auto")], ["always", translate("diagnostics.crashReports.always")]];
                     const value = state.subtitleProfileValue(SUBTITLE_MODE_KEY);
                     const item = button("subtitle-mode", title, () => {
+                        if (performance.now() - behaviorOpenedAt < 600) return;
                         const next = modes[(modes.findIndex(([id]) => id === value) + 1) % modes.length]!;
-                        void state.save(SUBTITLE_MODE_KEY, next[0]);
+                        if (next[0] === "always") void chooseAlwaysOn();
+                        else void state.save(SUBTITLE_MODE_KEY, next[0]);
                     });
                     segments(item, title, modes, value);
                     rows.push(item);
-                }
+                    body.appendChild(item.element);
+                };
+                const addLanguage = (picker: "subtitle-language" | "subtitle-fallback-language", disabled: boolean): void => {
+                    const key = PICKER_KEYS[picker];
+                    const value = state.subtitleProfileValue(key);
+                    const shown = subtitleLanguageLabel(key)(typeof value === "string" ? value : null);
+                    const item = button(picker, pickerLabel(picker), () => { if (!disabled) openPicker(picker); });
+                    if (disabled) {
+                        item.element.setAttribute("aria-disabled", "true");
+                        item.element.style.opacity = "0.45";
+                        if (!state.busy && (focus ?? host.focused())?.key === picker) {
+                            focus = rowFocus(!state.loaded ? "retry" : language && state.subtitleProfileValue(SUBTITLE_MODE_KEY) !== "off" ? "subtitle-language" : "subtitle-mode");
+                        }
+                    }
+                    item.element.append(el("span", "settings-row-value", shown), settingsChevron());
+                    rows.push(item);
+                    body.appendChild(item.element);
+                    if (key === SUBTITLE_LANGUAGE_KEY && state.subtitleProfileValue(SUBTITLE_MODE_KEY) !== "off" && state.effective.get(key)?.value === null) {
+                        const note = el("p", "settings-value settings-subtitle-note", translate("settings.subtitles.chooseLanguageNote"));
+                        note.setAttribute("aria-hidden", "true");
+                        item.element.setAttribute("aria-label", `${pickerLabel(picker)}, ${shown}. ${note.textContent}`);
+                        body.appendChild(note);
+                    }
+                };
+                if (mode && fallback) addBehavior();
+                if (language) addLanguage("subtitle-language", fallback && state.subtitleProfileValue(SUBTITLE_MODE_KEY) === "off");
+                if (mode && !fallback) addBehavior();
+                if (fallback) addLanguage("subtitle-fallback-language", !state.canChooseSubtitleFallback);
                 if (forced) {
                     const on = state.subtitleProfileValue(SHOW_FORCED_KEY) === true;
                     const item = button("subtitle-forced", translate("settings.control.forced"), () => { void state.save(SHOW_FORCED_KEY, !on); });
                     toggle(item, on);
                     rows.push(item);
+                    body.appendChild(item.element);
                 }
-                for (const item of rows) body.appendChild(item.element);
                 for (const item of rows) captions.set(item.key, translate("settings.subtitles.languageFooter"));
+                if (fallback) captions.set("subtitle-fallback-language", translate("settingsManifest.playback.subtitle_fallback_language.description"));
                 const override = subtitleOverride(state);
                 if (override !== undefined) body.appendChild(el("p", "settings-value", translate("settings.subtitles.overrideActive", { message: override })));
             }
         }
         if (state.loaded) {
             const logos = choices.find(row => row.id === CHANNEL_LOGOS_ROW_ID);
-            if (logos !== undefined && actions?.liveTV?.() === true) {
+            if (logos !== undefined && live !== undefined) {
                 body.appendChild(el("h3", "settings-section-header", heading("settings.playback.virtualChannels.section")));
                 addChoice(logos);
                 captions.set(logos.id, translate("settingsManifest.tv.on_screen_logos.description"));
@@ -1579,7 +1720,15 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             for (const feature of EXPERIMENTAL_FEATURES) {
                 const on = experimental.isEnabled(feature.id);
                 const key = `experimental-${feature.id}`;
-                const item = actionButton(key, translate(FEATURE_TITLES[feature.id]), () => { experimental.setEnabled(feature.id, !on); render({ zone: "settings-rows", key }); });
+                const item = actionButton(key, translate(FEATURE_TITLES[feature.id]), () => {
+                    const party = actions?.watchParty;
+                    if (feature.id === "watchParty" && on && party?.state.room !== undefined) {
+                        openDialog({ kind: "leave-watch-party", party, features: experimental }, rowFocus(key));
+                        return;
+                    }
+                    experimental.setEnabled(feature.id, !on);
+                    render(rowFocus(key));
+                });
                 toggle(item, on);
                 rows.push(item); body.appendChild(item.element);
                 captions.set(key, translate("settings.general.watchPartySubtitle"));
@@ -1688,7 +1837,7 @@ const SUBTITLE_OVERRIDE = { profile_client: "settings.profilePrefs.overrideFamil
 
 function subtitleOverride(state: SettingsState): string | undefined {
     const scopes = new Set<string>();
-    for (const key of [SUBTITLE_LANGUAGE_KEY, SUBTITLE_MODE_KEY, SHOW_FORCED_KEY] as const) {
+    for (const key of SUBTITLE_PROFILE_KEYS) {
         const source = state.effective.get(key)?.source;
         if (source === undefined || source === "profile" || source === "account" || source === "default") continue;
         scopes.add(source);

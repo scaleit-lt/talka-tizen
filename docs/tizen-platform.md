@@ -57,7 +57,7 @@ One `.wgt` holds two builds of the same source. Both use the existing `AugerTv00
 The TV checks `required_version` before it runs JavaScript. A widget declaring `5.0` cannot install on Tizen 4.0.
 `scripts/legacy-target.ts` sets the minimum version, esbuild target and syntax check. The build fails if `app/config.xml` disagrees.
 `app/boot.js` asks for three features Chromium 108 has (`Object.hasOwn`, `AbortSignal.prototype.throwIfAborted`, `:has()`) and loads `main.css` and `main.js` when all are there, or `main-legacy.css`, `legacy-dom.js` and `main-legacy.js` when any is missing.
-Tizen 8.0 and later load only the modern bundle.
+Tizen 8.0 and later load only the modern bundle. Either bundle can come from the package or, from Tizen 5.0, from a saved [in-app update](releasing.md#in-app-updates).
 
 | Tizen | 4.0 | 5.0 | 5.5 | 6.0 | 6.5 | 7.0 |
 |---|---|---|---|---|---|---|
@@ -67,6 +67,8 @@ Each browser loaded the signed widget’s web files with fake Silo and AVPlay. S
 Browse loaded 260 titles in three requests. Focus stayed on the last title while the second page loaded. Down and Up then revealed the whole selected card.
 Chromium 56 passed both with its native observer, which lacks `isIntersecting`, and with `IntersectionObserver` removed.
 The automated suite also simulates missing APIs in newer Chromium.
+
+An [in-app update](releasing.md#in-app-updates) of the built files passed in real Chromium 63, 69, 76, 85 and 94 on Linux, with a stand-in for the TV's file writing: update, relaunch, and return from a broken update.
 
 Earlier desktop checks covered Settings, Search, Details and simulated playback in Chromium 63 to 94. **Installation, launch and AVPlay on Tizen 4.0 to 7.0 hardware remain unverified.**
 
@@ -99,6 +101,22 @@ Earlier desktop checks covered Settings, Search, Details and simulated playback 
 - **Exit:** Back released AVPlay (`NONE`), and the Server reported nobody watching.
 - **Channels that ended early:** two other channels played for 20 to 45 seconds, then the Server ended them with its repeating-clip reason. Their source segments overlap, so the program clock steps back about 1.8 seconds at every join. The Server allows 0.5 seconds, restarts its packager each time and then gives up. This is not an AVPlay limit. Expect it on some channels.
 - **Virtual channels** (`mode=scheduled`) were not tested. The hidden test asks for `mode=live` only.
+
+### Live TV buffer on the S95C (#1434)
+
+Settings › Playback › Live TV buffer saves the choice for this Profile on this TV. [Silo applies it when the next live session starts](https://github.com/Silo-Server/silo-server/blob/6df18e8a37ebd5e79bb9f5f9d55dd62e530da6b7/docs/tv-api.md#L1399-L1412). Auger checks the media playlist at the address in the master, including the `behind` query. It passes the original master URL to AVPlay and leaves the starting position to the playlist.
+
+Auger makes no extra buffering call. It would risk applying the delay twice, and the S95C did not reliably honour the requested size. On 2 January 2027 a signed build on a QA77S95CAWXXY played live HLS with the Server stream already running. Each run called `setBufferingParam` in IDLE just before `prepareAsync`, once for `PLAYER_BUFFER_FOR_PLAY` and once for `PLAYER_BUFFER_FOR_RESUME`, with `PLAYER_BUFFER_SIZE_IN_SECOND`. Both calls returned `"success"` in every run.
+
+| Requested | Select to PLAYING | Select to moving position |
+| --- | ---: | ---: |
+| 5 seconds | 561 ms | 952 ms |
+| 10 seconds | 659 ms | 1,435 ms |
+| 30 seconds | 649 ms | 1,424 ms |
+
+There was one run per size. At 30 seconds, the position was already moving when `GET_LIVE_DURATION` reported `0|15360`. The entire live window held only 15.4 seconds. AVPlay started before it could have filled the requested buffer. The resume buffer after a stall remains untested. Runs without the call included Server startup, so their times cannot be compared.
+
+This test covered AVPlay's local start buffer. The delay Silo sets in the playlist still needs a TV check.
 
 ### 4K live channels on the S95C (#1346)
 

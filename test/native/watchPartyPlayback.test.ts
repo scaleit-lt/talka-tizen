@@ -668,6 +668,7 @@ test("remounts premature stream completion, stays paused on suspend/resume, retu
     await rig.clock.advance(0);
 
     // Premature onstreamcompleted (at 120 s of 1800 s) remounts paused instead of completing.
+    const beforeDrop = rig.views.length;
     rig.avplay.tick(120000);
     rig.avplay.listener?.onstreamcompleted();
     await rig.clock.advance(0);
@@ -679,6 +680,7 @@ test("remounts premature stream completion, stays paused on suspend/resume, retu
     }
     assert.equal(rig.exits.length, 0);
     assert.equal(lastPlaybackView(rig.views).phase, "paused");
+    assert.ok(rig.views.slice(beforeDrop).every(view => view.phase !== "completion" && !("remoteNotice" in view && view.remoteNotice)), "the room remounts without an end card or notice");
 
     // suspend + restore remains paused and triggers onResyncRequired (re-sending attach_session) cleanly.
     const attachesBeforeSuspend = rig.sentOf("attach_session").length;
@@ -1059,11 +1061,15 @@ test("HTTP 410 session termination invalidates Watch Party adapter and exits par
     assert.equal(rig.controller.watchPartyAdapter.snapshot.sessionId, undefined);
     assert.equal(rig.controller.watchPartyAdapter.snapshot.isReady, false);
     assert.deepEqual(rig.leftRooms, ["left"]);
-    assert.deepEqual(rig.exits, ["end:ended_by_server"]);
+    assert.deepEqual(rig.exits, []);
+    assert.equal(rig.views.at(-1)?.phase, "error");
 
     const reportsAfter410 = rig.sentOf("state_report", socket).length;
     await rig.clock.advance(STATE_REPORT_INTERVAL_MS * 2);
     assert.equal(rig.sentOf("state_report", socket).length, reportsAfter410);
+    rig.controller.back();
+    assert.deepEqual(rig.exits, ["end:ended_by_server"]);
+    assert.deepEqual(rig.leftRooms, ["left"]);
 
     rig.controller.destroy();
     rig.hub.stop();
@@ -1496,11 +1502,15 @@ test("recovery HTTP 410 exits synchronized playback and detaches adapter cleanly
     assert.equal(rig.controller.watchPartyAdapter.snapshot.sessionId, undefined);
     assert.equal(rig.controller.watchPartyAdapter.snapshot.isReady, false);
     assert.deepEqual(rig.leftRooms, ["left"]);
-    assert.deepEqual(rig.exits, ["end:ended_by_server"]);
+    assert.deepEqual(rig.exits, []);
+    assert.equal(rig.views.at(-1)?.phase, "error");
 
     const reportsAfterExit = rig.sentOf("state_report", socket).length;
     await rig.clock.advance(STATE_REPORT_INTERVAL_MS * 2);
     assert.equal(rig.sentOf("state_report", socket).length, reportsAfterExit);
+    rig.controller.back();
+    assert.deepEqual(rig.exits, ["end:ended_by_server"]);
+    assert.deepEqual(rig.leftRooms, ["left"]);
 
     rig.controller.destroy();
     rig.hub.stop();

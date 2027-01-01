@@ -92,6 +92,7 @@ function createRig(options: {
     deferred?: boolean;
     capabilities?: (signal: AbortSignal) => Promise<unknown>;
     onTVChanged?: () => void;
+    onReconnect?: () => void;
 } = {}): MockSessionRig {
     const clock = new ManualClock();
     const sockets: FakeEventsSocket[] = [];
@@ -142,6 +143,7 @@ function createRig(options: {
         debounceMs: options.debounceMs ?? 1000,
         isDeferred: () => deferred,
         ...(options.onTVChanged ? { onTVChanged: options.onTVChanged } : {}),
+        ...(options.onReconnect ? { onReconnect: options.onReconnect } : {}),
         socket: (url, protocols) => {
             const ws = new FakeEventsSocket(url, protocols);
             sockets.push(ws);
@@ -196,6 +198,40 @@ function problemError(status: number, id = "error", retryAfterSeconds?: number):
 
 const tvChannels = ["user_state", "catalog", "tv"];
 const tvCapability = { state: "available", allowed: true, channels: tvChannels, max_requested_channels: 8 };
+
+for (const [name, lose] of [
+    ["refused", async () => { throw problemError(503); }],
+    ["expired on arrival", async (clock: ManualClock) => {
+        await new Promise<void>(resolve => { clock.schedule(resolve, 1000); });
+        return 1;
+    }],
+] as const) test(`a ticket ${name} counts as one connection loss, and a planned rotation does not`, async () => {
+    let reconnects = 0;
+    const rig = createRig({ onReconnect: () => { reconnects++; } });
+    rig.setTicketHandler(async (_signal, index) => ({
+        ticket: `tk_${index}`, expires_in: index === 1 ? await lose(rig.clock) : 30, max_connection_seconds: 300, protocol: "silo.events.v2",
+    }));
+    const subscribe = () => {
+        const socket = rig.lastSocket();
+        socket.open();
+        socket.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+        return socket;
+    };
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setSurface("home");
+    await settle();
+    await rig.clock.advance(5000);
+    assert.equal(rig.sockets.length, 1);
+    assert.equal(reconnects, 0);
+    const first = subscribe();
+    assert.equal(reconnects, 1);
+    first.closeFromServer(4003);
+    await settle();
+    assert.equal(rig.sockets.length, 2);
+    subscribe();
+    assert.equal(reconnects, 1);
+    rig.coordinator.setSurface("inactive");
+});
 
 test("TV follows visible Browse, checks one snapshot per connection and rejects stale Profile messages", async () => {
     let changes = 0;
@@ -264,6 +300,29 @@ test("TV follows visible Browse, checks one snapshot per connection and rejects 
     await rig.clock.advance(60000);
     assert.equal(rig.sockets.length, 5);
     assert.equal(rig.clock.scheduled, 0);
+    rig.coordinator.stop();
+});
+
+test("video playback keeps one visible subscription and replaces it on Profile change", async () => {
+    const rig = createRig({ capabilities: async () => tvCapability });
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setSurface("home");
+    await settle();
+    const first = rig.lastSocket();
+    first.open();
+    first.frame({ type: "subscribed", channels: tvChannels });
+    rig.coordinator.setSurface("playback");
+    first.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+    await rig.clock.advance(1500);
+    assert.equal(rig.lastSocket().closedWith, undefined);
+    assert.deepEqual(rig.refreshes, []);
+    rig.setProfile("p-kid");
+    await settle();
+    const second = rig.lastSocket();
+    assert.notEqual(second, first);
+    assert.equal(first.closedWith?.code, 1000);
+    rig.coordinator.setVisible(false);
+    assert.equal(second.closedWith?.code, 1000);
     rig.coordinator.stop();
 });
 
@@ -350,10 +409,19 @@ test("TV discovery respects Retry-After and a Server without TV stays Home-only"
     socket.frame({ type: "subscribed", channels: tvChannels });
     socket.frame({ type: "snapshot", channel: "tv", data: null });
     assert.deepEqual(socket.sent, [{ type: "subscribe", channels: ["user_state", "catalog"] }]);
+    rig.coordinator.setSurface("playback");
+    await settle();
+    assert.equal(rig.ticketCalls.length, 1);
+    assert.equal(rig.sockets.length, 1);
+    assert.equal(rig.lastSocket().closedWith, undefined);
     rig.coordinator.setSurface("browse");
     assert.equal(socket.closedWith?.code, 1000);
     await rig.clock.advance(60000);
     assert.equal(calls, 2);
+    assert.equal(rig.sockets.length, 1);
+    rig.coordinator.setSurface("playback");
+    await settle();
+    assert.equal(rig.ticketCalls.length, 1);
     assert.equal(rig.sockets.length, 1);
     assert.equal(rig.clock.scheduled, 0);
     rig.coordinator.stop();

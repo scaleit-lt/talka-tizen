@@ -1118,18 +1118,21 @@ test("a start with no subtitle choice follows the profile's subtitle policy inst
     }
 });
 
-test("a start with no subtitle choice and no subtitle language keeps the server's default track", async () => {
-    const r = await rig();
-    r.server.next.push({ subtitle: 0 });
-    scriptWatch(r, { effective_subtitle_mode: "auto", effective_show_forced_subtitles: false });
-    try {
-        await playMovie(r);
-        assert.equal(tracks(r).selectedSubtitleId, "file:42:subtitle:0");
-        assert.equal(replans(r.h).length, 0);
-    } finally { r.controller.destroy(); }
+test("without a subtitle language playback clears the plan's dialogue track before opening AVPlay", async () => {
+    for (const mode of ["auto", "always"]) {
+        const r = await rig();
+        r.server.next.push({ subtitle: 0 });
+        scriptWatch(r, { effective_subtitle_mode: mode, effective_show_forced_subtitles: false });
+        try {
+            await playMovie(r);
+            assert.equal(tracks(r).selectedSubtitleId, undefined);
+            assert.deepEqual(only(replans(r.h)).selected_tracks, { audio: { id: "file:42:audio:0", index: 0 } });
+            assert.equal(r.avplay.urls.length, 1);
+        } finally { r.controller.destroy(); }
+    }
 });
 
-test("Auto with no subtitle language starts on the file's default track, else a forced one, as Apple's start does", async () => {
+test("without a subtitle language Auto starts forced subtitles in the audio language even with a different file default", async () => {
     const decision = decodePlaybackDecision(fixture("playback_start_opaque_ids"));
     assert.equal(decision.outcome, "playable");
     if (decision.outcome !== "playable") return;
@@ -1137,7 +1140,7 @@ test("Auto with no subtitle language starts on the file's default track, else a 
     const watch = { effective_subtitle_mode: "auto", effective_show_forced_subtitles: true };
     const preferences = { mode: "auto" as const, language: undefined, audioLanguage: "en", showForced: true, signature: undefined };
     for (const [label, catalog] of [["forced", inventory], ["default", inventory.map((track, index) => index === 2 ? { ...track, isDefault: true as const } : track)]] as const) {
-        const expected = label === "forced" ? "file:42:subtitle:1" : "file:42:subtitle:2";
+        const expected = "file:42:subtitle:1";
         for (const request of [{ ...MOVIE, subtitleTracks: catalog }, { ...MOVIE, subtitle: { kind: "auto" as const }, subtitleTracks: catalog, subtitlePreferences: preferences }]) {
             const r = await rig();
             scriptWatch(r, watch);
@@ -1151,6 +1154,21 @@ test("Auto with no subtitle language starts on the file's default track, else a 
             } finally { r.controller.destroy(); }
         }
     }
+});
+
+test("a start naming the server's own subtitle keeps it over the file's default and the saved preference", async () => {
+    const decision = decodePlaybackDecision(fixture("playback_start_opaque_ids"));
+    assert.equal(decision.outcome, "playable");
+    if (decision.outcome !== "playable") return;
+    const subtitleTracks = catalogTracks(decision.plan.subtitle.inventory).map((track, index) => index === 2 ? { ...track, isDefault: true as const } : track);
+    const r = await rig();
+    scriptWatch(r, { effective_subtitle_mode: "auto", effective_show_forced_subtitles: true });
+    try {
+        await playMovie(r, { ...MOVIE, subtitle: { kind: "auto" }, subtitleTracks, subtitleTrackId: "file:42:subtitle:1" });
+        assert.equal(only(requests(r.h, "/playback/start")).body?.subtitle_track_id, "file:42:subtitle:1");
+        assert.equal(tracks(r).selectedSubtitleId, "file:42:subtitle:1");
+        assert.equal(replans(r.h).length, 0);
+    } finally { r.controller.destroy(); }
 });
 
 test("a start with no subtitle choice still plays on the server's default when the preference read fails", async () => {
@@ -1758,6 +1776,8 @@ async function embeddedSwitchRig(timeline?: Record<string, unknown>): Promise<{ 
 }
 
 function assertAVPlayDrawsFrench(r: Rig): void {
+    assert.equal(r.controller.remoteState()?.subtitleTrackId, "file:42:subtitle:5", "other devices hear of the track on screen");
+    assert.equal(r.controller.remoteState()?.subtitlesOff, false);
     assert.equal(r.avplay.calls.filter(call => call.startsWith("setSelectTrack TEXT")).at(-1), "setSelectTrack TEXT 3", "AVPlay draws French");
     assert.equal(r.avplay.calls.filter(call => call.startsWith("setSilentSubtitle")).at(-1), "setSilentSubtitle false");
     assert.equal(r.avplay.state, "PLAYING", "the open stream keeps playing");
@@ -3875,6 +3895,8 @@ const EMBEDDED_SDH_VTT = [
     "",
 ].join("\n");
 
+const EMBEDDED_SIGN = { text: "Good morning.\nfrom the east", placement: { alignment: 2, position: { x: 0.5, y: 0.9 } } };
+
 function embeddedEnglishSrts(r: Rig): void {
     const file = r.server.file("42");
     const embedded = file.inventory[1];
@@ -3918,8 +3940,8 @@ test("a direct-play sidecar at the resume seek shows its cue text before the nex
     assert.equal(r.avplay.positionMs, 857200);
     assert.equal(r.avplay.state, "PLAYING");
     if (view.phase === "playing") {
-        // Empty text is what sets .player-captions hidden.
-        assert.equal(view.captions?.text, "Good morning.\nfrom the east");
+        assert.deepEqual(view.captions?.positioned, [EMBEDDED_SIGN]);
+        assert.equal(view.captions?.text, "");
     }
     r.controller.destroy();
 });
@@ -3988,7 +4010,7 @@ test("an embedded SRT sidecar on the same direct-play URL switches without reope
     assert.equal(r.avplay.positionMs, 857200);
     let view = last(r.views);
     assert.equal(view.phase, "playing");
-    if (view.phase === "playing") assert.equal(view.captions?.text, "Good morning.\nfrom the east");
+    if (view.phase === "playing") assert.deepEqual(view.captions?.positioned, [EMBEDDED_SIGN]);
     r.controller.selectSubtitle("file:42:subtitle:6");
     await settle(r);
     assert.equal(replans(r.h).length, 2);
@@ -3997,7 +4019,10 @@ test("an embedded SRT sidecar on the same direct-play URL switches without reope
     assert.equal(r.avplay.state, "PLAYING");
     view = last(r.views);
     assert.equal(view.phase, "playing");
-    if (view.phase === "playing") assert.equal(view.captions?.text, "Hearing impaired.");
+    if (view.phase === "playing") {
+        assert.equal(view.captions?.text, "Hearing impaired.");
+        assert.equal(view.captions?.positioned, undefined);
+    }
     r.controller.selectSubtitle(undefined);
     await settle(r);
     assert.equal(replans(r.h).length, 3);
@@ -4182,6 +4207,24 @@ test("a saved subtitle preference naming an unplayable track falls back to the n
             assert.deepEqual(chosen, saved ? ["file:42:subtitle:0"] : [], saved ? "the next playable English row" : "an explicit pick plays on with subtitles off");
         } finally { r.controller.destroy(); }
     }
+});
+
+test("a saved subtitle that cannot play still starts when the preferences cannot be read", async () => {
+    const plan = decodePlaybackDecision(fixture("playback_start_opaque_ids"));
+    assert.ok(plan.outcome === "playable");
+    const track = plan.plan.subtitle.inventory[1];
+    assert.ok(track);
+    const r = await rig();
+    withUnplayable(r, 1);
+    r.h.fake.script("/watch/movie-1?file_id=42", problem(404, "not_found", "Unavailable"));
+    const signature = { source: track.source, language: track.language, codec: track.codec, label: track.label, forced: track.forced, hearingImpaired: track.hearingImpaired };
+    try {
+        r.controller.play({ ...MOVIE, subtitle: { kind: "track", signature, saved: true } });
+        await settle(r);
+        assert.notEqual(last(r.views).phase, "error", JSON.stringify(last(r.views)));
+        assert.equal(r.avplay.urls.length, 1);
+        assert.equal(replans(r.h).some(body => "subtitle" in (body.selected_tracks as object)), false);
+    } finally { r.controller.destroy(); }
 });
 
 test("a downloaded subtitle the plan flags unplayable is reported as saved but not turned on", async () => {
@@ -4436,8 +4479,7 @@ test("#874 an unavailable subtitle selection is an expected refusal; the next sw
     assert.equal(tracks(r).change.state, "refused");
     const refused = r.controller.mediaFailure();
     assert.ok(refused !== undefined);
-    // The server's own reason is not allowlisted, so the refusal is named by its decision.
-    assert.deepEqual([refused.failure.stage, refused.failure.out, refused.failure.code], ["subtitle_switch", "refused", "adaptation_unavailable"]);
+    assert.deepEqual([refused.failure.stage, refused.failure.out, refused.failure.code], ["subtitle_switch", "refused", "subtitle_burn_in_source_unsupported"]);
     assert.equal(incidentAutoEligible(mediaIncident(refused.trace, refused.failure)), false);
 
     r.controller.selectSubtitle("file:42:subtitle:2");

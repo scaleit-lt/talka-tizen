@@ -7,6 +7,7 @@ import { FakeCatalog } from "../native/support/fakeCatalog.ts";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
 import { AUDIO_KEY, AUDIOBOOK_SEEK_BACK_KEY, HDR_KEY, HIDDEN_KEY, QUALITY_KEY, BITRATE_KEY, SEEK_BACK_KEY, SUBTITLE_LANGUAGE_KEY, SUBTITLE_MODE_KEY, SHOW_FORCED_KEY, SUBTITLE_SYNC_KEY } from "../../src/contracts/v2/settings.ts";
 import { fixture, problem } from "../native/support/fakeSilo.ts";
+import { assertPickerFits } from "./support/settingsPicker.ts";
 import { assertSignOutDialog } from "./support/signOutDialog.ts";
 import { assertDisabledRowsFullBrightness } from "./support/disabledRows.ts";
 import { focusSettingsRow, holdSettingsRow } from "./support/settingsRowPress.ts";
@@ -128,6 +129,56 @@ for (const full of [true, false]) test(`Settings inventory on a ${full ? "fully 
         assert.equal(tv.fake.requests.length, requests);
         assert.deepEqual(tv.fake.requests.slice(start).filter(r => r.method !== "GET"), []);
         assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("returning to Appearance updates Show Advisory Age in place and keeps the last answer on failure", async () => {
+    const { tv, settings } = await setup();
+    settings.remainingRows = true;
+    const key = "catalog.show_advisory_age";
+    const path = `/settings/values/effective?keys=${key}`;
+    const reads = () => tv.fake.requests.filter(r => r.path === path).length;
+    const foreground = async () => {
+        await tv.page.evaluate(() => {
+            for (const hidden of [true, false]) {
+                Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+                document.dispatchEvent(new Event("visibilitychange"));
+            }
+        });
+        await afterPaint(tv);
+        await tv.eventually(async () => !tv.pendingReplies, "foreground reads settled");
+        await afterPaint(tv);
+    };
+    try {
+        const settled = await trackSettingsReads(tv);
+        await openSettings(tv);
+        await settled();
+        await foreground();
+        assert.equal(reads(), 0, "General does not refresh Show Advisory Age");
+        await tv.page.locator('[data-focus="appearance"]').click();
+        const advisory = tv.page.locator('[data-focus="advisory-age"]');
+        await advisory.focus();
+        const pane = tv.page.locator(".settings-pane");
+        const top = await pane.evaluate(el => { el.scrollTop = 237; return el.scrollTop; });
+        assert.equal(top, 237);
+        const focused = await advisory.elementHandle();
+        assert.equal(await advisory.getAttribute("aria-checked"), "false");
+        settings.profile().set(key, true);
+        await foreground();
+        assert.equal(reads(), 1);
+        assert.equal(await advisory.getAttribute("aria-checked"), "true");
+        assert.equal(await focused.evaluate(el => el === document.activeElement), true);
+        assert.equal(await pane.evaluate(el => el.scrollTop), top);
+
+        tv.fake.script(path, problem(500, "internal", "Unavailable"));
+        await foreground();
+        assert.equal(reads(), 2);
+        assert.equal(await advisory.getAttribute("aria-checked"), "true");
+        assert.equal(await focused.evaluate(el => el === document.activeElement), true);
+        assert.equal(await pane.evaluate(el => el.scrollTop), top);
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => settings.profile().get(key) === false, "select toggles the refreshed value");
+        assert.equal(tv.fake.requests.filter(r => r.method === "PUT" && r.path.includes(key)).length, 1);
     } finally { await tv.page.context().close(); }
 });
 
@@ -1396,6 +1447,21 @@ test("Subtitles warns on low legibility below the preview and previews Font Fami
     } finally { await tv.page.context().close(); }
 });
 
+for (const count of [2, 3]) test(`Settings fits a short list of ${count} quality options`, async () => {
+    const { tv, settings } = await setup();
+    try {
+        const contract = fixture("settings_contract_ok");
+        const definitions = contract.definitions as { key: string; value_schema: { values: unknown[] } }[];
+        const quality = definitions.find(def => def.key === QUALITY_KEY)!;
+        quality.value_schema.values.length = count - 1; // The first row is Use Profile Setting.
+        tv.fake.script("/settings/contract", { status: 200, body: { ...contract, revision: settings.revision } });
+        await openSettings(tv);
+        await tv.page.locator('[data-focus="playback"]').click();
+        await tv.page.locator('[data-focus="quality"]').click();
+        await assertPickerFits(tv, count);
+    } finally { await tv.page.context().close(); }
+});
+
 test("Settings color pickers have text-only options and use the same focus bounds as size and opacity", async () => {
     const { tv, settings } = await setup();
     settings.remainingRows = true;
@@ -1418,7 +1484,8 @@ test("Settings color pickers have text-only options and use the same focus bound
             if (key === "fontColor") assert.ok(Math.abs(box.y - 319) <= 1, JSON.stringify(box));
             if (key === "textOpacity") assert.ok(Math.abs(box.y - 813) <= 1, JSON.stringify(box));
             if (key === "fontSize") {
-                assert.equal(Math.round((await dialog.boundingBox())!.height), 518);
+                await assertPickerFits(tv, 5);
+                assert.equal(Math.round((await dialog.boundingBox())!.height), 566);
                 assert.ok(Math.abs(box.y - 566) <= 1, JSON.stringify(box));
             }
             await tv.remote(10009);
@@ -1455,6 +1522,7 @@ test("measured Settings pickers centre the selected choice and privacy handoff",
         await tv.page.locator('[data-focus="supportAbout"]').click();
         await tv.page.locator('[data-focus="privacy"]').click();
         assert.equal(await tv.page.getByRole("dialog").count(), 1);
+        assert.deepEqual(await tv.page.getByRole("dialog").evaluate(node => [node.clientWidth, node.clientHeight]), [1152, 468]);
         assert.equal(await tv.focused(), "back", "Privacy Done keeps initial focus inside the text column");
         assert.equal(await tv.page.locator('.settings-privacy-copy [data-focus="back"]').count(), 1);
         const hand = await tv.page.locator('.settings-privacy-copy > svg path').evaluate(node => {
@@ -1476,6 +1544,7 @@ test("measured Settings pickers centre the selected choice and privacy handoff",
             return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
         });
         await tv.jump(250);
+        assert.equal((await tv.page.getByRole("dialog").boundingBox())!.height, 760);
         assert.equal(await inList(), true, "selected option opens inside its scroll viewport");
         for (let index = 0; index < 19; index++) await tv.remote(38);
         for (let index = 0; index < 19; index++) await tv.remote(40);
@@ -2088,8 +2157,98 @@ test("quality footer and bitrate labels follow Apple TV", async () => {
     } finally { await tv.page.context().close(); }
 });
 
+test("Live TV buffer waits with the other Playback rows when Settings fails to load", async () => {
+    const { tv, settings } = await setup(true);
+    settings.revision = 39;
+    settings.liveBufferDefault = 5;
+    settings.bufferingRows = true;
+    try {
+        tv.fake.script("/tv/capabilities", { status: 200, body: { ...fixture("tv_capabilities_available"), supported_modes: ["live"], live_buffer_default_seconds: 5 } });
+        await tv.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await tv.page.locator('[data-focus="live"]').waitFor();
+        tv.fake.script("/user/libraries?include_hidden=true", problem(404, "not_found", "private"));
+        await openSettings(tv);
+        await tv.page.locator('[data-focus="playback"]').click();
+        await tv.page.locator('.settings-pane [data-focus="retry"]').waitFor();
+        assert.equal(await tv.page.locator('[data-focus="live-buffer"]').count(), 0);
+        await tv.page.locator('.settings-pane [data-focus="retry"]').click();
+        await tv.page.locator('[data-focus="live-buffer"]').waitFor();
+    } finally { await tv.page.context().close(); }
+});
+
 const BUFFERING_MODE_KEY = "playback.buffering_quality_mode";
 const BUFFERING_SENTENCES = "Applies when quality is set to Auto.";
+
+for (const scenario of ["default", "profile", "device", "zero", "missing", "undefined key", "old", "scheduled", "no device scope"] as const) test(`Live TV buffer in Playback: ${scenario}`, async () => {
+    const { tv, settings } = await setup(true);
+    const key = "tv.live_buffer_seconds";
+    const seconds = scenario === "zero" ? 0 : 5;
+    settings.revision = scenario === "old" ? 38 : 39;
+    if (scenario !== "undefined key") settings.liveBufferDefault = seconds;
+    if (scenario === "no device scope") settings.scopes = ["profile"];
+    settings.bufferingRows = true;
+    const deviceId = tv.fake.requests.find(r => r.headers["x-silo-device-id"])?.headers["x-silo-device-id"];
+    assert.ok(deviceId);
+    const device = settings.device("p-owner", deviceId);
+    const fromProfile = scenario === "profile" || scenario === "device";
+    if (fromProfile) settings.profile().set(key, 6);
+    if (scenario === "device") device.set(key, 7);
+    try {
+        tv.fake.script("/tv/capabilities", { status: 200, body: {
+            ...fixture("tv_capabilities_available"), supported_modes: [scenario === "scheduled" ? "scheduled" : "live"],
+            ...(scenario === "missing" ? {} : { live_buffer_default_seconds: seconds }),
+        } });
+        await tv.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await tv.page.locator('[data-focus="live"]').waitFor();
+        const probes = () => tv.fake.requests.filter(r => r.path === "/tv/capabilities").length;
+        const before = probes();
+        await openSettings(tv);
+        await tv.page.locator('[data-focus="playback"]').click();
+        await tv.page.locator('[data-focus="audio"]').waitFor();
+        assert.equal(probes(), before);
+        const row = tv.page.locator('[data-focus="live-buffer"]');
+        if (["missing", "undefined key", "old", "scheduled", "no device scope"].includes(scenario)) {
+            assert.equal(await row.count(), 0);
+            return;
+        }
+        await focusSettingsRow(tv.page.locator('[data-focus="buffering-mode"]'));
+        await tv.remote(40);
+        assert.equal(await tv.focused(), "live-buffer");
+        assert.equal(await row.locator(".settings-row-title").textContent(), "Live TV buffer");
+        assert.equal(await tv.page.locator(".settings-help-text").innerText(), "Add extra buffer so playback stalls less on unstable channels. Channels take longer to open and play further behind live.");
+        const inherited = fromProfile ? "Use Profile Setting" : seconds === 0 ? "Server default (Automatic)" : "Server default (5 seconds extra)";
+        const label = row.locator(".settings-row-value");
+        assert.equal(await label.innerText(), scenario === "profile" ? "6 seconds extra" : scenario === "device" ? "7 seconds extra" : inherited);
+        assert.equal(await row.locator(".settings-custom").count(), scenario === "device" ? 1 : 0);
+        await tv.page.keyboard.press("Enter");
+        const dialog = tv.page.getByRole("dialog", { name: "Live TV buffer" });
+        await dialog.waitFor();
+        const options = [inherited, "Automatic", "5 seconds extra", ...(scenario === "device" ? ["7 seconds extra"] : []), "10 seconds extra"];
+        assert.deepEqual(await dialog.locator(".settings-modal-options [data-focus]").allTextContents(), options);
+        assert.equal(await dialog.locator('[aria-checked="true"]').getAttribute("data-focus"), scenario === "device" ? "choice:7" : "reset-row");
+        assert.equal(device.get(key), scenario === "device" ? 7 : undefined);
+        if (scenario === "device") {
+            await dialog.locator('[data-focus="reset-row"]').click();
+        } else {
+            await dialog.locator('[data-focus="choice:10"]').click();
+            await dialog.waitFor({ state: "detached" });
+            assert.equal(await tv.focused(), "live-buffer");
+            assert.equal(device.get(key), 10);
+            assert.equal(await label.innerText(), "10 seconds extra");
+            assert.equal(await row.locator(".settings-custom").innerText(), "Custom");
+            await tv.page.locator('[data-focus="reset-playback"]').click();
+            await tv.page.locator('[data-focus="confirm-playback-reset"]').click();
+            await tv.page.getByRole("alertdialog").waitFor({ state: "detached" });
+        }
+        await row.waitFor();
+        assert.equal(device.has(key), false);
+        assert.equal(settings.profile().get(key), fromProfile ? 6 : undefined);
+        assert.equal(await label.innerText(), fromProfile ? "6 seconds extra" : inherited);
+        assert.equal(await row.locator(".settings-custom").count(), 0);
+        assert.equal(probes(), before);
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
 
 test("Lower quality when buffering follows Apple's VIDEO QUALITY rows and saves for this TV only", async () => {
     const { tv, settings } = await setup(true);
@@ -2865,6 +3024,7 @@ test("Diagnostics sends a redacted report to the relay and offers the QR helper 
         await tv.page.locator('[data-focus="share-diagnostics"]').click();
         const card = tv.page.locator(".settings-privacy-card");
         await card.waitFor();
+        assert.deepEqual(await tv.page.getByRole("dialog").evaluate(node => [node.clientWidth, node.clientHeight]), [1152, 508]);
         const reportUrl = await card.getAttribute("data-report-url") ?? "";
         assert.ok(reportUrl.startsWith(`${DIAGNOSTICS_REPORT_URL}#d=`));
         assert.ok(reportUrl.length <= 960);
@@ -3145,4 +3305,316 @@ test("Record Freezes is off by default, notes where the screen stood still witho
         assert.match(await note.innerText(), /Nothing over 50 ms yet\./);
         assert.deepEqual(tv.console, []);
     } finally { await tv.page.context().close(); }
+});
+
+const languageCheck = "/settings/values/effective?keys=playback.subtitle_language";
+const profilePatch = "/profiles/p-owner";
+const subtitleWrites = (tv: Tv) => tv.fake.requests.filter(r => ["PATCH", "PUT", "DELETE"].includes(r.method)).map(r => [r.method, r.path, r.body]);
+const modeRow = '[data-focus="subtitle-mode"]';
+const languageRow = '[data-focus="subtitle-language"]';
+const languageNote = "Choose a preferred subtitle language. Without one, only forced subtitles can appear.";
+
+async function openSubtitleMode(tv: Tv): Promise<void> {
+    await openSettings(tv);
+    await tv.page.locator('[data-focus="subtitles"]').click();
+    await tv.page.locator(modeRow).focus();
+}
+
+test("Always on waits once for the language, and Back leaves Auto unchanged with Off one press away", async () => {
+    const { tv, settings } = await setup();
+    settings.profileSubtitles = true;
+    settings.overrides.set(SUBTITLE_LANGUAGE_KEY, "");
+    const hold = tv.fake.hold(languageCheck);
+    try {
+        await openSubtitleMode(tv);
+        const note = tv.page.getByText(languageNote, { exact: true });
+        await note.waitFor();
+        assert.equal(await note.getAttribute("aria-hidden"), "true");
+        assert.equal(await tv.page.locator(languageRow).evaluate(node => node.nextElementSibling?.textContent), languageNote);
+        assert.equal((await tv.page.locator(languageRow).ariaSnapshot()).split(languageNote).length, 2);
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "language check");
+        await tv.page.keyboard.press("Enter");
+        assert.equal(await note.count(), 0);
+        assert.equal(await tv.focused(), "subtitle-mode");
+        hold.release();
+        await tv.page.getByRole("dialog", { name: "Choose a subtitle language" }).waitFor();
+        assert.equal(tv.fake.requests.filter(r => r.path === languageCheck).length, 1);
+        assert.deepEqual(await tv.page.getByRole("radio").allTextContents(), ["English", "French"]);
+        assert.equal(await tv.focused(), "subtitle-language:en");
+        await tv.remote(10009);
+        assert.equal(await tv.focused(), "subtitle-mode");
+        assert.deepEqual(subtitleWrites(tv), []);
+        assert.equal(await tv.page.locator(modeRow + " [aria-current]").textContent(), "Auto");
+        assert.equal(await tv.page.locator(languageRow + " .settings-row-value").textContent(), "None");
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator(modeRow + ":not([aria-disabled])").waitFor();
+        assert.equal(await tv.page.locator(modeRow + " [aria-current]").textContent(), "Off");
+        assert.equal(await note.count(), 0);
+        await tv.page.keyboard.press("Enter");
+        await note.waitFor();
+        assert.deepEqual(subtitleWrites(tv), ["off", "auto"].map(value => ["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value }]));
+    } finally { hold.release(); await tv.page.context().close(); }
+});
+
+for (const reason of ["no options", "failed read"]) test(`Always on with ${reason} keeps the mode and lets the viewer reach Off`, async () => {
+    const { tv, settings } = await setup();
+    settings.profileSubtitles = true;
+    if (reason === "no options") settings.subtitleLanguages = [];
+    try {
+        await openSubtitleMode(tv);
+        if (reason === "failed read") tv.fake.script(languageCheck, problem(422, "validation_failed", "Failed"));
+        await tv.page.keyboard.press("Enter");
+        await tv.page.getByRole("alert").waitFor();
+        assert.equal(await tv.page.getByRole("dialog").count(), 0);
+        assert.equal(await tv.focused(), "subtitle-mode");
+        assert.deepEqual(subtitleWrites(tv), []);
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator(modeRow + ":not([aria-disabled])").waitFor();
+        assert.deepEqual(subtitleWrites(tv), [["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value: "off" }]]);
+    } finally { await tv.page.context().close(); }
+});
+
+test("Always on uses an effective override and leaves the Profile language alone", async () => {
+    const { tv, settings } = await setup();
+    settings.profileSubtitles = true;
+    settings.overrides.set(SUBTITLE_LANGUAGE_KEY, "fr");
+    try {
+        await openSubtitleMode(tv);
+        assert.equal(await tv.page.getByText(languageNote).count(), 0);
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator(modeRow + ":not([aria-disabled])").waitFor();
+        assert.equal(await tv.page.locator(languageRow + " .settings-row-value").textContent(), "None");
+        assert.deepEqual(subtitleWrites(tv), [["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value: "always" }]]);
+    } finally { await tv.page.context().close(); }
+});
+
+test("an unsupported paired save leaves language-first setup available", async () => {
+    const { tv, settings } = await setup();
+    settings.profileSubtitles = true;
+    try {
+        await openSubtitleMode(tv);
+        tv.fake.script(profilePatch, problem(404, "not_found", "Missing"));
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator('[data-focus="subtitle-language:fr"]').click();
+        const picker = tv.page.getByRole("dialog");
+        const alert = picker.getByRole("alert");
+        await alert.waitFor();
+        assert.equal(await alert.textContent(), "This server can't store that preference.");
+        assert.equal(await picker.locator('[data-focus="retry"]').count(), 0);
+        await tv.remote(10009);
+        assert.equal(await tv.focused(), "subtitle-mode");
+        assert.equal(await tv.page.locator(".settings-pane [aria-disabled=true]").count(), 0);
+        assert.equal(settings.profile().has(SUBTITLE_LANGUAGE_KEY), false);
+        assert.equal(settings.profile().has(SUBTITLE_MODE_KEY), false);
+        await tv.page.locator(languageRow).click();
+        await tv.page.locator('[data-focus="subtitle-language:fr"]').click();
+        await tv.page.locator(modeRow).click();
+        await tv.page.locator(modeRow + ":not([aria-disabled])").waitFor();
+        assert.deepEqual(subtitleWrites(tv), [
+            ["PATCH", profilePatch, { subtitle_language: "fr", subtitle_mode: "always" }],
+            ["PUT", "/settings/values/playback.subtitle_language?scope=profile", { value: "fr" }],
+            ["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value: "always" }],
+        ]);
+    } finally { await tv.page.context().close(); }
+});
+
+test("a late language read cannot open the list over another row", async () => {
+    const { tv, settings } = await setup();
+    settings.profileSubtitles = true;
+    const hold = tv.fake.hold(languageCheck, true);
+    try {
+        await openSubtitleMode(tv);
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "language check");
+        await tv.remote(40);
+        hold.release();
+        await tv.page.locator(modeRow + ":not([aria-disabled])").waitFor();
+        assert.equal(await tv.focused(), "subtitle-forced");
+        assert.equal(await tv.page.getByRole("dialog").count(), 0);
+        assert.deepEqual(subtitleWrites(tv), []);
+    } finally { hold.release(); await tv.page.context().close(); }
+});
+
+test("an existing Always without a language shows the note, and a late save cannot follow a Profile change", async () => {
+    const { tv, settings } = await setup();
+    settings.profileSubtitles = true;
+    settings.profile().set(SUBTITLE_MODE_KEY, "always");
+    const hold = tv.fake.hold(profilePatch, true);
+    try {
+        await openSubtitleMode(tv);
+        await tv.page.getByText(languageNote, { exact: true }).waitFor();
+        for (const mode of ["Off", "Auto"]) {
+            await tv.page.keyboard.press("Enter");
+            await tv.page.locator(modeRow + ":not([aria-disabled])").waitFor();
+            assert.equal(await tv.page.locator(modeRow + " [aria-current]").textContent(), mode);
+        }
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator('[data-focus="subtitle-language:fr"]').click();
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "paired save");
+        assert.equal(await tv.focused(), "subtitle-language:fr");
+        await tv.page.evaluate(() => window.browseHarness.clearProfile());
+        await tv.page.locator("#successor").waitFor();
+        hold.release();
+        await tv.eventually(async () => tv.pendingReplies === 0, "late Profile reply");
+        assert.equal(await tv.page.locator(".settings").count(), 0);
+        assert.deepEqual(subtitleWrites(tv), [
+            ["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value: "off" }],
+            ["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value: "auto" }],
+            ["PATCH", profilePatch, { subtitle_language: "fr", subtitle_mode: "always" }],
+        ]);
+        assert.deepEqual(tv.console, []);
+    } finally { hold.release(); await tv.page.context().close(); }
+});
+
+test("Back after a refused pair leaves Behavior usable for Off", async () => {
+    const { tv, settings } = await setup();
+    settings.profileSubtitles = true;
+    try {
+        await openSubtitleMode(tv);
+        tv.fake.script(profilePatch, problem(422, "validation_failed", "Refused"));
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator('[data-focus="subtitle-language:en"]').click();
+        await tv.page.getByRole("alert").waitFor();
+        await tv.remote(10009);
+        assert.equal(await tv.focused(), "subtitle-mode");
+        assert.equal(await tv.page.locator(modeRow).getAttribute("aria-disabled"), null);
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator(modeRow + ":not([aria-disabled])").waitFor();
+        assert.deepEqual(subtitleWrites(tv), [
+            ["PATCH", profilePatch, { subtitle_language: "en", subtitle_mode: "always" }],
+            ["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value: "off" }],
+        ]);
+    } finally { await tv.page.context().close(); }
+});
+
+const fallbackRow = '[data-focus="subtitle-fallback-language"]';
+const fallbackKey = "playback.subtitle_fallback_language";
+
+async function fallbackSettings() {
+    const { tv, settings } = await setup();
+    settings.profileSubtitles = true;
+    settings.revision = 40;
+    settings.profile().set(SUBTITLE_LANGUAGE_KEY, "en");
+    return { tv, settings };
+}
+
+test("fallback subtitles follow Behavior, which ignores a second Select before 600 ms", async () => {
+    const { tv, settings } = await fallbackSettings();
+    try {
+        await openSettings(tv);
+        await tv.page.locator('[data-focus="subtitles"]').focus();
+        await pauseTvClock(tv);
+        await tv.page.keyboard.press("Enter");
+        assert.equal(await tv.focused(), "subtitle-mode");
+        assert.deepEqual(await tv.page.locator(".settings-pane [data-focus]").evaluateAll(rows => rows.slice(0, 4).map(row => row.getAttribute("data-focus"))),
+            ["subtitle-mode", "subtitle-language", "subtitle-fallback-language", "subtitle-forced"]);
+        await tv.jump(599);
+        await tv.page.keyboard.press("Enter");
+        assert.deepEqual(subtitleWrites(tv), []);
+        assert.equal(await tv.page.locator(modeRow + " [aria-current]").textContent(), "Auto");
+        await tv.jump(1);
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => settings.profile().get(SUBTITLE_MODE_KEY) === "always", "Behavior responds at 600 ms");
+        assert.deepEqual(subtitleWrites(tv), [["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value: "always" }]]);
+    } finally { await tv.page.context().close(); }
+});
+
+test("fallback subtitles offer None and the Server languages, save for the Profile and reopen under a TV override", async () => {
+    const { tv, settings } = await fallbackSettings();
+    settings.subtitleLanguages = ["en", "fr", "ja"];
+    settings.overrides.set(fallbackKey, "ja");
+    try {
+        await openSubtitleMode(tv);
+        assert.equal(await tv.page.locator(fallbackRow + " .settings-row-value").textContent(), "None");
+        assert.equal(await helpFor(tv, "subtitle-fallback-language"), "Used when a title has no subtitles in your preferred language.");
+        await tv.page.getByText(/Override active/).waitFor();
+        await tv.page.keyboard.press("Enter");
+        const dialog = tv.page.getByRole("dialog", { name: "Fallback subtitle language" });
+        assert.deepEqual(await dialog.getByRole("radio").allTextContents(), ["None", "English", "French", "Japanese"]);
+        await dialog.getByRole("radio", { name: "French" }).click();
+        await dialog.waitFor({ state: "hidden" });
+        assert.equal(await tv.focused(), "subtitle-fallback-language");
+        await tv.remote(10009);
+        await tv.remote(10009);
+        await openSubtitleMode(tv);
+        assert.equal(await tv.page.locator(fallbackRow + " .settings-row-value").textContent(), "French");
+        await tv.page.locator(fallbackRow).click();
+        assert.equal(await dialog.getByRole("radio", { name: "French" }).getAttribute("aria-checked"), "true");
+        await dialog.getByRole("radio", { name: "None" }).click();
+        await dialog.waitFor({ state: "hidden" });
+        assert.equal(settings.profile().get(fallbackKey), null);
+        assert.equal(settings.overrides.get(fallbackKey), "ja");
+        assert.deepEqual(subtitleWrites(tv), ["fr", null].map(value => ["PUT", "/settings/values/playback.subtitle_fallback_language?scope=profile", { value }]));
+    } finally { await tv.page.context().close(); }
+});
+
+for (const off of [true, false]) test(`fallback subtitles stay stored and out of focus with ${off ? "Behavior Off" : "no preferred language"}`, async () => {
+    const { tv, settings } = await fallbackSettings();
+    settings.profile().set(fallbackKey, "fr").set(SUBTITLE_MODE_KEY, off ? "off" : "auto").set(SUBTITLE_LANGUAGE_KEY, off ? "en" : null);
+    try {
+        await openSubtitleMode(tv);
+        const row = tv.page.locator(fallbackRow);
+        assert.equal(await row.getAttribute("aria-disabled"), "true");
+        assert.equal(await row.locator(".settings-row-value").textContent(), "French");
+        assert.equal(await tv.page.locator(languageRow).getAttribute("aria-disabled"), off ? "true" : null);
+        await tv.remote(40);
+        if (!off) {
+            assert.equal(await tv.focused(), "subtitle-language");
+            await tv.remote(40);
+        }
+        assert.equal(await tv.focused(), "subtitle-forced");
+        await row.evaluate(node => (node as HTMLElement).click());
+        assert.equal(await tv.page.getByRole("dialog").count(), 0);
+        assert.deepEqual(subtitleWrites(tv), []);
+        assert.equal(settings.profile().get(fallbackKey), "fr");
+    } finally { await tv.page.context().close(); }
+});
+
+test("a failed fallback reload shows the last confirmed language, blocks edits and offers Retry", async () => {
+    const { tv, settings } = await fallbackSettings();
+    settings.profile().set(fallbackKey, "fr");
+    settings.supportsBatchedEffective = false;
+    try {
+        await openSubtitleMode(tv);
+        const row = tv.page.locator(fallbackRow);
+        const failure = problem(422, "validation_failed", "Unavailable");
+        tv.fake.script("/settings/values/effective?keys=playback.show_forced_subtitles", failure);
+        await tv.page.locator('[data-focus="subtitle-forced"]').click();
+        const reload = tv.page.getByRole("button", { name: "Reload settings" });
+        await reload.waitFor();
+        tv.fake.script("/settings/values/effective?keys=playback.subtitle_fallback_language", failure);
+        settings.profile().set(fallbackKey, "en");
+        await reload.click();
+        await reload.waitFor();
+        assert.equal(await row.getAttribute("aria-disabled"), "true");
+        assert.equal(await row.locator(".settings-row-value").textContent(), "French");
+        await row.evaluate(node => (node as HTMLElement).click());
+        assert.equal(await tv.page.getByRole("dialog").count(), 0);
+        await reload.click();
+        await tv.page.locator(fallbackRow + ":not([aria-disabled])").waitFor();
+        assert.equal(await row.locator(".settings-row-value").textContent(), "English");
+        assert.deepEqual(subtitleWrites(tv), []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("turning Behavior Off moves focus out of the fallback row when its save finishes", async () => {
+    const { tv, settings } = await fallbackSettings();
+    settings.profile().set(SUBTITLE_MODE_KEY, "always").set(fallbackKey, "fr");
+    const hold = tv.fake.hold("/settings/values/playback.subtitle_mode?scope=profile", true);
+    try {
+        await openSubtitleMode(tv);
+        await tv.jump(600);
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "mode save held");
+        await tv.remote(40);
+        await tv.remote(40);
+        assert.equal(await tv.focused(), "subtitle-fallback-language");
+        hold.release();
+        await tv.page.locator(modeRow + ":not([aria-disabled])").waitFor();
+        assert.equal(await tv.focused(), "subtitle-mode");
+        assert.equal(await tv.page.locator(fallbackRow).getAttribute("aria-disabled"), "true");
+        assert.equal(settings.profile().get(fallbackKey), "fr");
+        assert.deepEqual(subtitleWrites(tv), [["PUT", "/settings/values/playback.subtitle_mode?scope=profile", { value: "off" }]]);
+    } finally { hold.release(); await tv.page.context().close(); }
 });

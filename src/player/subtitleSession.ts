@@ -153,8 +153,9 @@ export class SubtitleSession {
     get replacingNativeSubtitle(): boolean { return this.state.phase === "replanning_blocking" && this.state.origin === "unavailable_native"; }
 
     async resolveInitialSubtitles(plan: PlaybackPlan, serverFeatures: readonly string[], file?: ChannelFile): Promise<void> {
-        const implicit = this.request.subtitle === undefined;
-        const intent = playableIntent(this.request.subtitle ?? { kind: "auto" }, plan.subtitle.inventory);
+        const intent = playableIntent(this.request.subtitle ?? { kind: "auto" }, plan.subtitle.inventory, this.request.subtitlePreferences);
+        // Only an Auto the viewer picked may stop playback when the preferences cannot be read.
+        const implicit = intent.kind === "auto" && this.request.subtitle?.kind !== "auto";
         try {
             if (intent.kind !== "auto") void this.readSubtitlePreferences(plan).catch(() => undefined);
             let preferences: SubtitlePreferences | undefined;
@@ -383,7 +384,8 @@ export class SubtitleSession {
 
     captionsView(plan: PlaybackPlan, transportHiddenOrFrozen: boolean): CaptionsOverlayView | undefined {
         const heldByDirectSwitch = this.state.phase === "direct_embedded_switching" && this.state.localFallback.mode !== "active_native";
-        return this.captions.captionsView(this.captionInstant(plan), transportHiddenOrFrozen || heldByDirectSwitch, subtitleRange(plan));
+        const { width, height } = plan.source;
+        return this.captions.captionsView(this.captionInstant(plan), transportHiddenOrFrozen || heldByDirectSwitch, subtitleRange(plan), width && height ? width / height : undefined);
     }
 
     // --- Viewer actions ---

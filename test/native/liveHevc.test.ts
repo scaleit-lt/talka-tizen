@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LivePlayer } from "../../src/player/liveTV.ts";
+import { decodeLiveCapabilities } from "../../src/contracts/v2/liveTV.ts";
 import { HDR_KEY } from "../../src/contracts/v2/settings.ts";
 import type { StartupSettingsCache } from "../../src/player/startupSettings.ts";
 import { FakeAVPlay } from "./support/fakeAVPlay.ts";
@@ -166,7 +167,7 @@ test("buffering that ends without a picture keeps the picture timeout", async ()
     await clock.advance(1000);
     avplay.listener!.onbufferingcomplete();
     avplay.tick(0);
-    await clock.advance(19999);
+    await clock.advance(18999);
     assert.equal(declared().length, 1);
     await clock.advance(1);
     assert.deepEqual(declared(), [UHD_SDR, {}]);
@@ -213,6 +214,7 @@ test("a channel that arrived as H.264 anyway is not started again when it fails"
     await slow.open();
     slow.avplay.finishPrepare();
     slow.avplay.tick(0);
+    slow.avplay.tick(500);
     await slow.clock.advance(60000);
     assert.equal(slow.avplay.urls.length, 1, "its picture timeout is unchanged");
     slow.player.stop();
@@ -297,4 +299,17 @@ for (const exit of ["leaving", "a Profile switch", "sign-out"] as const) test(`$
     await clock.advance(60000);
     assert.equal(declared().length, 1);
     assert.equal(avplay.state, "NONE");
+});
+
+test("an HEVC TV reuses the Live tab probe for both the start and heartbeat", async () => {
+    const { player, declared, requests, clock, moving } = await rig({ uhd: true, hdr: false });
+    const details = decodeLiveCapabilities({ ...fixture("tv_capabilities_available"), supported_modes: ["live"], live_hevc: true, live_stall_reports: true });
+    player.start("ch-000", undefined, () => details);
+    await settle();
+    moving();
+    await clock.advance(3000);
+    assert.deepEqual(declared(), [UHD_SDR]);
+    assert.equal(requests("/tv/capabilities").length, 0);
+    assert.deepEqual(requests(read + "/heartbeat").map(r => r.body), [{ is_paused: false, stall_count: 0, stalled_ms: 0 }]);
+    player.stop();
 });

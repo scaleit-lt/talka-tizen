@@ -3,10 +3,11 @@
 // restored by control key, never by position, and never left on nothing. Controls placed in rows
 // move Left/Right within a row and Up/Down between rows.
 
+import { systemClock } from "../api/clock.ts";
 import { applyScreenDirection } from "../i18n/direction.ts";
 import { SOURCE_LANGUAGE } from "../i18n/language.ts";
 import { translate } from "../i18n/translate.ts";
-import { remoteKey } from "./keys.ts";
+import { digitKey, KEY_REPEAT_GAP_MS, remoteKey } from "./keys.ts";
 import { listenSelectRelease } from "./selectRelease.ts";
 
 export interface Control {
@@ -33,6 +34,8 @@ export interface Screen {
     readonly focus: string;
     /** Undefined: Back is not handled here and reaches the app's own handler. */
     readonly back: (() => void) | undefined;
+    /** A number button on the remote, once per press. Undefined: the screen leaves digits alone. */
+    readonly digit?: (digit: string) => void;
     /** True once the screen's text is on the catalog: it then follows the shown language and direction instead of carrying `lang="en"`. */
     readonly translated?: boolean;
     /** Runs once when another screen replaces this one, or the host is destroyed: stop listening for anything the screen subscribed to. */
@@ -85,6 +88,7 @@ export class ScreenHost {
     /** Kept as the root's first child across screens (a backdrop that must not restart). */
     private readonly behind: HTMLElement | undefined;
     private current: Screen | undefined;
+    private heldDigit: { readonly digit: string; readonly at: number } | undefined;
 
     constructor(root: HTMLElement, wordmark: () => HTMLElement = augerWordmark, behind?: HTMLElement) {
         this.root = root;
@@ -92,6 +96,9 @@ export class ScreenHost {
         this.behind = behind;
         listenSelectRelease();
         document.addEventListener("keydown", this.onKey);
+        document.addEventListener("keyup", this.onKeyUp);
+        document.addEventListener("visibilitychange", this.releaseDigit);
+        window.addEventListener("blur", this.releaseDigit);
     }
 
     get name(): string | undefined {
@@ -128,6 +135,9 @@ export class ScreenHost {
 
     destroy(): void {
         document.removeEventListener("keydown", this.onKey);
+        document.removeEventListener("keyup", this.onKeyUp);
+        document.removeEventListener("visibilitychange", this.releaseDigit);
+        window.removeEventListener("blur", this.releaseDigit);
         this.current?.dispose?.();
         this.current = undefined;
         while (this.root.firstChild !== null) {
@@ -147,8 +157,29 @@ export class ScreenHost {
         target?.element.focus();
     }
 
+    private readonly releaseDigit = (): void => { this.heldDigit = undefined; };
+
+    private readonly onKeyUp = (event: KeyboardEvent): void => {
+        if (digitKey(event) === this.heldDigit?.digit) this.heldDigit = undefined;
+    };
+
+    private typeDigit(screen: Screen, digit: string, repeat: boolean): void {
+        const at = systemClock.now();
+        // A TV can lose a keyup. Repeats come closer together than this, so a later press is a new one.
+        const held = repeat || (this.heldDigit?.digit === digit && at - this.heldDigit.at <= KEY_REPEAT_GAP_MS);
+        this.heldDigit = { digit, at };
+        if (!held) screen.digit?.(digit);
+    }
+
     private readonly onKey = (event: KeyboardEvent): void => {
         const screen = this.current;
+        const digit = screen?.digit === undefined ? undefined : digitKey(event);
+        if (screen !== undefined && digit !== undefined) {
+            event.preventDefault();
+            this.typeDigit(screen, digit, event.repeat);
+            return;
+        }
+        this.releaseDigit();
         const key = remoteKey(event);
         if (screen === undefined || key === undefined) {
             return;
@@ -204,26 +235,39 @@ function gridTarget(controls: readonly Control[], index: number, key: "up" | "do
     const rowOf = (at: number): number => controls[at]?.row ?? 0;
     const row = rowOf(index);
     const inRow = (r: number): number[] => controls.flatMap((_, at) => (rowOf(at) === r ? [at] : []));
+    const enabled = (at: number): boolean => {
+        const element = controls[at]?.element;
+        return element !== undefined && !(element.matches('[data-navigation-disabled="true"]') && element.closest(".profile-editor") !== null);
+    };
     const current = inRow(row);
     const column = current.indexOf(index);
     if (key === "left" || key === "right") {
-        return current[Math.min(current.length - 1, Math.max(0, column + (key === "left" ? -1 : 1)))] ?? index;
-    }
-    const rows = [...new Set(controls.map((_, at) => rowOf(at)))].sort((a, b) => a - b);
-    const next = rows[rows.indexOf(row) + (key === "up" ? -1 : 1)];
-    if (next === undefined) {
+        const direction = key === "left" ? -1 : 1;
+        for (let offset = column + direction; offset >= 0 && offset < current.length; offset += direction) {
+            const candidate = current[offset];
+            if (candidate !== undefined && enabled(candidate)) return candidate;
+        }
         return index;
     }
-    const target = inRow(next);
-    const here = controls[index]?.column;
-    if (here !== undefined && target.every(at => controls[at]?.column !== undefined)) {
-        const distance = (at: number): number => Math.abs((controls[at]?.column ?? 0) - here);
-        return target.reduce((best, at) => (distance(at) < distance(best) ? at : best));
+    const rows = [...new Set(controls.map((_, at) => rowOf(at)))].sort((a, b) => a - b);
+    const direction = key === "up" ? -1 : 1;
+    for (let rowIndex = rows.indexOf(row) + direction; rowIndex >= 0 && rowIndex < rows.length; rowIndex += direction) {
+        const next = rows[rowIndex];
+        if (next === undefined) continue;
+        const target = inRow(next).filter(enabled);
+        if (target.length === 0) continue;
+        const here = controls[index]?.column;
+        const mappedTarget = here === undefined ? target : target.filter(at => (controls[at]?.column ?? -1) >= 0);
+        if (here !== undefined && mappedTarget.length > 0) {
+            const distance = (at: number): number => Math.abs((controls[at]?.column ?? 0) - here);
+            return mappedTarget.reduce((best, at) => (distance(at) < distance(best) ? at : best));
+        }
+        const landing = target.find(at => controls[at]?.landing === true);
+        const inputAt = target.find(at => controls[at]?.element instanceof HTMLInputElement);
+        const verticalColumn = current.some(at => controls[at]?.element instanceof HTMLInputElement) ? 0 : column;
+        return landing ?? inputAt ?? target[Math.min(verticalColumn, target.length - 1)] ?? index;
     }
-    const landing = target.find(at => controls[at]?.landing === true);
-    const inputAt = target.find(at => controls[at]?.element instanceof HTMLInputElement);
-    const verticalColumn = current.some(at => controls[at]?.element instanceof HTMLInputElement) ? 0 : column;
-    return landing ?? inputAt ?? target[Math.min(verticalColumn, target.length - 1)] ?? index;
+    return index;
 }
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
