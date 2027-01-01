@@ -414,6 +414,7 @@ test("an older TV loads only the lowered bundle and signs in, opens Details and 
         assert.equal(await tv.page.locator(".player-overlay-hidden").count(), 1);
         await tv.remote(ENTER);
         assert.equal(await tv.page.locator(".player-overlay-hidden").count(), 0);
+        assert.equal(await tv.focused(), "pause");
         assert.equal(await tv.page.evaluate(() => window.webapis.avplay.state), "PLAYING");
         assert.equal(await tv.page.locator(".player-bar-preview").count(), 0);
         for (const name of ["Audio", "Subtitles", "Playback"]) {
@@ -1851,8 +1852,19 @@ test("the lowered Arabic Live grid and channel controls mirror and return to the
         await tv.remote(LEFT);
         assert.equal(await tv.focused(), "channel:ch-001");
         await tv.page.keyboard.press("Enter");
-        await tv.eventually(async () => await tv.focused() === "channels", "channel row");
+        await tv.eventually(async () => await tv.focused() === "channels" && !tv.pendingReplies, "channel row");
+        await pauseTvClock(tv);
         await tv.remote(RIGHT);
+        assert.equal(await tv.focused(), "next-channel");
+        await tv.down(40);
+        await tv.jump(500);
+        assert.equal(await tv.focused(), "station:ch-001");
+        await tv.down(40);
+        assert.equal(await tv.focused(), "station:ch-001");
+        await tv.up(40);
+        await tv.remote(38);
+        assert.equal(await tv.focused(), "station:ch-000");
+        await tv.remote(BACK);
         assert.equal(await tv.focused(), "next-channel");
         await tv.remote(BACK);
         await tv.eventually(async () => await tv.focused() === "channel:ch-001", "selected channel");
