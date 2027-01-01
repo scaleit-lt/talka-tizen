@@ -281,6 +281,44 @@ appTest("cold offline launch without a remembered profile does not invent a prof
     assert.equal(await tv.page.locator('[data-focus^="profile:"]').count(), 0);
 });
 
+for (const [name, seconds] of [["a network that comes up late", 10], ["a server that is starting", 20]] as const) appTest(`a launch waits for ${name} and shows the profiles without an error`, async tv => {
+    await signIn(tv);
+    tv.offline = name.includes("network");
+    if (!tv.offline) tv.fake.script("/profiles", ...Array.from({ length: 10 }, () => ({ status: 503 })));
+    await tv.page.clock.pauseAt(await tv.page.evaluate(() => Date.now() + 1000));
+    await tv.page.evaluate(() => window.appHarness.mount());
+    await tv.page.locator('[data-screen="profiles-loading"]').waitFor();
+    for (let second = 0; second < seconds; second++) {
+        await tv.jump(1000);
+        assert.equal(await tv.page.locator('[data-screen="profiles-error"]').count(), 0, `no error after ${second + 1} s`);
+    }
+    tv.offline = false;
+    tv.fake.scripted.delete("/profiles");
+    await jumpUntil(tv, 1000, async () => await tv.screen() === "profiles", "profiles shown");
+});
+
+appTest("a launch without a network says so in the end, and the profiles then appear by themselves", async tv => {
+    await signIn(tv);
+    tv.offline = true;
+    await tv.page.clock.pauseAt(await tv.page.evaluate(() => Date.now() + 1000));
+    const start = await tv.page.evaluate(() => Date.now());
+    await tv.page.evaluate(() => window.appHarness.mount());
+    await jumpUntil(tv, 1000, async () => await tv.screen() === "profiles-error", "launch gives up");
+    const waited = await tv.page.evaluate(() => Date.now()) - start;
+    assert.ok(waited >= 30000 && waited < 45000, `waited ${waited} ms`);
+    await tv.page.getByText("Can't reach the server. Check your connection and try again.", { exact: true }).waitFor();
+    // Sign out being confirmed is not interrupted by the list; it waits behind the dialog.
+    for (let second = 0; second < 12; second++) await tv.jump(1000);
+    assert.equal(await tv.screen(), "profiles-error");
+    assert.equal(await tv.focused(), "retry");
+    await tv.page.locator('[data-focus="signout"]').click();
+    tv.offline = false;
+    for (let second = 0; second < 15; second++) await tv.jump(1000);
+    assert.equal(await tv.screen(), "profiles:signout");
+    await tv.page.locator('[data-focus="cancel-signout"]').click();
+    await jumpUntil(tv, 1000, async () => await tv.screen() === "profiles", "profiles shown");
+});
+
 appTest("first-time unreachable address retains the connect error", async tv => {
     tv.offline = true;
     await tv.page.fill("#signin-address", "https://first-time.invalid");

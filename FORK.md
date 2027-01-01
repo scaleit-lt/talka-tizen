@@ -32,3 +32,5 @@ What is different, all with Performance Mode off and the look unchanged:
 - The copy of a page that fades out holds only the cards that were on screen (`copyShown` in `src/ui/browseFocus.ts`).
 - Settings > Support & About > Record Freezes, off by default (`src/freezeLog.ts`): the TV's own measure of where the app stood still. Nothing is sent.
 - `src/ui/titleAhead.ts`: a title is read while the remote rests on its card, so its page opens full. The page is also drawn once on opening instead of twice.
+- At launch the profile page waits up to 30 seconds for the network or a starting server before it shows an error, and the profiles then
+  appear by themselves once Silo answers (`load` in `src/ui/profiles.ts`). Auger gives up after about 3 seconds.

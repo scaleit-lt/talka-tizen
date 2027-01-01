@@ -68,12 +68,26 @@ export interface ProfileScreens {
     destroy(): void;
 }
 
+/** Fork: a TV can open the app before its network is up. For this long after launch the loading page stays and the profiles are asked for again. */
+const LAUNCH_PATIENCE_MS = 30000;
+const LAUNCH_RETRY_MS = 2000;
+/** Fork: how often the profiles are asked for again behind the error page. */
+const RECHECK_MS = 5000;
+
+/** Fork: the server could not be reached, or is starting: worth asking again. */
+function passing(error: unknown): boolean {
+    if (error instanceof SessionError) return error.reason === "unavailable";
+    return error instanceof ApiError && (["network", "timeout"].includes(error.failure.kind) || (error.status !== undefined && [502, 503, 504].includes(error.status)));
+}
+
 const PROOF_ENDED = "The PIN for this profile changed, or its unlock ended. Enter the PIN again.";
 
 export function mountProfiles(root: HTMLElement, options: ProfileOptions): ProfileScreens {
     const { server, onSelected, onProfileUpdated, onSignedOut } = options;
     const clock = options.clock ?? systemClock;
     const session = server.session;
+    /** Ends once a profile has opened: later failures are said at once. */
+    let patientUntil = clock.now() + LAUNCH_PATIENCE_MS;
     let host: ScreenHost | undefined;
     let launchSplash: HTMLElement | undefined;
     let stopLaunchSplashCatalog: (() => void) | undefined;
@@ -180,6 +194,7 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
     };
 
     const handOff = (profile: ProfileSummary): void => {
+        patientUntil = 0;
         returnToBrowse = undefined;
         pickerIsRoot = false;
         begin();
@@ -289,7 +304,18 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
         };
         showLoading();
         const deliver = (apply: () => void): void => hold(token, apply);
-        server.profiles.listCollection(controller.signal).then(
+        const again = (ms: number, run: () => void): void => {
+            const cancel = clock.schedule(() => { controller.signal.removeEventListener("abort", cancel); run(); }, ms);
+            controller.signal.addEventListener("abort", cancel, { once: true });
+        };
+        /** Behind the error page: the profiles appear by themselves once the server answers. */
+        const recheck = (): void => again(RECHECK_MS, () => {
+            server.profiles.listCollection(controller.signal).then(
+                collection => deliver(() => { pending = undefined; redrawer = undefined; then(collection); }),
+                (error: unknown) => { if (token !== view) return; if (passing(error)) recheck(); else deliver(() => { pending = undefined; listFailed(error, retry); }); },
+            );
+        });
+        const ask = (): void => void server.profiles.listCollection(controller.signal).then(
             (collection) => deliver(() => {
                 if (token !== view) return;
                 pending = undefined;
@@ -299,9 +325,11 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
             }),
             (error: unknown) => deliver(() => {
                 if (token !== view) return;
-                pending = undefined;
+                // With a profile to go back to, the viewer hears at once.
+                const waits = passing(error) && resume() === undefined;
                 // Launch may reopen a remembered profile offline. Switch Profile asked for the list.
                 if (error instanceof ApiError && ["network", "timeout"].includes(error.failure.kind) && restoreRememberedOffline && options.launch?.remembered) {
+                    pending = undefined;
                     const restore = new AbortController();
                     pending = restore;
                     void options.launch.restoreOffline(restore.signal).then(profile => hold(token, () => {
@@ -309,9 +337,15 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
                         if (profile) handOff(profile);
                         else listFailed(error, retry);
                     }), failure => hold(token, () => { pending = undefined; listFailed(failure, retry); }));
-                } else listFailed(error, retry);
+                } else if (waits && clock.now() < patientUntil) again(LAUNCH_RETRY_MS, ask);
+                else {
+                    if (!waits) pending = undefined;
+                    listFailed(error, retry);
+                    if (waits && token === view) recheck();
+                }
             }),
         );
+        ask();
     };
 
     /** The picker's last list, drawn dimmed and inert behind an alert, as tvOS keeps Who's watching under `.alert`. */
@@ -719,6 +753,7 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
     return {
         signOut,
         switchProfile() {
+            patientUntil = 0;
             if (!destroyed && (host === undefined || session.activeProfile === undefined)) {
                 returnToBrowse = undefined;
                 pickerIsRoot = true;
