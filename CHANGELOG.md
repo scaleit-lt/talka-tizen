@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.28.0] - 2027-01-01
+
+### Features
+
+- **Updates**: Check for a new version from Settings ([#1424](https://github.com/threadalus/Auger-Tizen/pull/1424), [`e055e7eb`](https://github.com/threadalus/Auger-Tizen/commit/e055e7eb))
+
 ## [1.27.2] - 2027-01-01
 
 ### Fixes
