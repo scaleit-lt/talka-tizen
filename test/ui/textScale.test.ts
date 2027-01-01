@@ -717,22 +717,22 @@ const PROFILES_ROLES: readonly Role[] = [
     [".profile-pin .pin-cancel:not(:focus)", 24.65, "500", "Screens/Profiles/PINEntryView.swift:115; DesignSystem/Marquee/MarqueeControls.swift:8,129-130"],
     [".profile-pin .pin-cancel:focus", 24.65, "600", "Screens/Profiles/PINEntryView.swift:115; DesignSystem/Marquee/MarqueeControls.swift:8,129-130"],
     [".profile-create-title", 48, "600", "Screens/Profiles/CreateProfileView.swift:184"],
-    [".profile-create-subtitle", 20, "400", "Screens/Profiles/CreateProfileView.swift:188"],
-    [".profile-create-header .signin-button", 18, "500", "Screens/Profiles/CreateProfileView.swift:197"],
+    [".profile-create-subtitle", 23, "400", "ProfileEditorView.swift:213"],
+    [".profile-create-header .signin-button", 23, "500", "ProfileEditorView.swift:222"],
     [".profile-create-preview .profile-name", 30, "600", "Screens/Profiles/ProfileTile.swift:33,101"],
-    [".profile-create-preview-hint", 17, "400", "Screens/Profiles/CreateProfileView.swift:212"],
-    [".profile-create-label", 13, "600", "Screens/Profiles/CreateProfileView.swift:333"],
+    [".profile-create-preview-hint", 21, "400", "ProfileEditorView.swift:235"],
+    [".profile-create-label", 21, "600", "TVSettingsComponents.swift:776"],
     [".profile-create-section-heading .signin-button", 18, "500", "Screens/Profiles/CreateProfileView.swift:659"],
-    [".profile-style-row .signin-button", 18, "500", "Screens/Profiles/CreateProfileView.swift:844,857"],
-    [".profile-editor .signin-input", 26, "400", "Screens/Profiles/CreateProfileView.swift:267,278; Extensions/ViewExtensions.swift:575; Theme/Typography.swift:28"],
+    [".profile-style-row .signin-button", 23, "500", "ProfileEditorView.swift:1430"],
+    [".profile-editor .marquee-input", 30, "400", "DesignSystem/Marquee/MarqueeFields.swift:225; DesignSystem/Marquee/MarqueeControls.swift:11"],
     [".profile-create-pin-hint", 16, "400", "Screens/Profiles/CreateProfileView.swift:288"],
-    [".profile-create-switch .signin-button", 20, "500", "Screens/Profiles/CreateProfileView.swift:964,974"],
-    [".profile-create-switch-detail", 16, "400", "Screens/Profiles/CreateProfileView.swift:965,977"],
-    [".profile-create-controls > .signin-button", 20, "500", "Screens/Profiles/CreateProfileView.swift:563,964,974"],
-    ['.profile-library-options .signin-button:not([data-focus="libraries-retry"])', 20, "500", "Screens/Profiles/CreateProfileView.swift:580,964,974"],
+    [".profile-create-switch .settings-row-title", 25, "500", "TVSettingsComponents.swift: switch row"],
+    [".profile-create-controls > .profile-settings-row .settings-row-title", 25, "500", "TVSettingsComponents.swift: picker row"],
+    [".profile-library-options .settings-row-title", 25, "500", "TVSettingsComponents.swift: library switch row"],
+    [".profile-create-switch-detail", 20, "400", "TVSettingsComponents.swift:417"],
     [".profile-library-options .signin-text", 22, "400", "Screens/Profiles/CreateProfileView.swift:572; Theme/Typography.swift:31"],
     ['.profile-editor [data-focus="libraries-retry"]', 18, "500", "Screens/Profiles/CreateProfileView.swift:574"],
-    [".profile-create-subheading", 22, "400", "Screens/Profiles/CreateProfileView.swift:568; Theme/Typography.swift:31"],
+    [".profile-create-subheading", 21, "600", "TVSettingsComponents.swift:776"],
     [".profile-create-section > .signin-text", 15, "500", "Screens/Profiles/CreateProfileView.swift:630"],
     ['.profile-editor [data-focus="create-submit"]', 28, "600", "Screens/Profiles/CreateProfileView.swift:315; Extensions/ViewExtensions.swift:416; Theme/Typography.swift:17"],
     [".profile-error-state .search-state-title", 36, "600", "Screens/Profiles/ProfileSelectionView.swift:302; Components/ErrorView.swift:27; Theme/Typography.swift:14"],
@@ -876,7 +876,6 @@ test("Who's watching, PIN entry, Create Profile, and profile states use Apple's 
         await tv.page.locator('[data-screen="profile-create"]').waitFor();
         await tv.page.fill("#create-profile-pin", "12");
         await tv.page.locator('[data-focus="create-child"]').click();
-        await tv.page.locator('[data-focus="create-libraries"]').click();
         await tv.page.locator('[data-focus="libraries-retry"]').waitFor();
         await tv.eventually(async () => tv.pendingReplies === 0, "create profile failed libraries settled");
         await collect("profile-create-libraries-failed");
@@ -1377,12 +1376,12 @@ test("Sign-in screens and shared alert dialogs use Apple's points times the cap 
 
 /** Player controls, panels, dialogs, Up Next, and error view text roles, paths under iosApp/iosApp/ (silo-apple d74a30aa). */
 const PLAYER_ROLES: readonly Role[] = [
-    [".player-series", 20, "500", "Screens/Player/tvOS/TVPlayerControls.swift:589; Theme/Typography.swift:34"],
-    [".player-overlay .player-title", 36, "600", "Screens/Player/tvOS/TVPlayerControls.swift:595; Theme/Typography.swift:14"],
-    [".player-episode", 20, "400", "Screens/Player/tvOS/TVPlayerControls.swift:600; Theme/Typography.swift:34"],
-    [".player-time-elapsed", 28, "600", "Screens/Player/tvOS/TVPlayerControls.swift:706"],
-    [".player-time-remaining", 28, "600", "Screens/Player/tvOS/TVPlayerControls.swift:706"],
-    [".player-transport .player-transport-label", 24, "600", "Screens/Player/tvOS/TVPlayerTransportCluster.swift:138,155"],
+    [".player-series", 44, "700", "9cf66a72 TVPlayerControls.swift:700"],
+    [".player-episode-line .player-title", 27, "500", "9cf66a72 TVPlayerControls.swift:701-707"],
+    [".player-episode", 27, "500", "9cf66a72 TVPlayerControls.swift:701-707"],
+    [".player-time-elapsed", 27, "600", "9cf66a72 TVPlayerControls.swift:882"],
+    [".player-time-remaining", 27, "600", "9cf66a72 TVPlayerControls.swift:882"],
+    [".player-transport .player-transport-label", 25, "600", "9cf66a72 TVPlayerChrome.swift:229"],
     [".player-thumbnail-time", 24, "600", "Screens/Player/tvOS/TVPlayerControls.swift:787"],
     [".player-rate-value", 18, "700", "Screens/Player/tvOS/TVPlayerScrubber.swift:291"],
     [".player-hold-seek-rate", 44, "800", "Screens/Player/tvOS/HoldSeekIndicator.swift:50"],
@@ -1677,6 +1676,7 @@ test("Player controls, panels, dialogs, Up Next, and error view use Apple's poin
         await collect("controls");
         assert.match((await fontStyle(player, ".player-overlay .player-title")).fontFamily, /^"?Inter\b/);
 
+        await player.remote(UP);
         await player.remote(ENTER);
         await player.remote(RIGHT);
         await page.waitForFunction(() => !document.querySelector<HTMLElement>(".player-thumbnail")?.hidden);

@@ -7,6 +7,7 @@ import { type MessageKey, translate, translateKnown } from "../i18n/translate.ts
 import { blurEpisodeStill } from "../ui/episodeSpoilers.ts";
 import type { RemoteKey } from "../ui/keys.ts";
 import { el } from "../ui/screen.ts";
+import { backdropImage } from "../ui/backdropImage.ts";
 import { artworkUrl } from "../ui/browseModel.ts";
 import { artwork, thumbnailProgress } from "../ui/browseViews.ts";
 import { artworkSymbol, defaultArtwork } from "../ui/defaultArtwork.ts";
@@ -23,7 +24,6 @@ export function errorText(error: PlaybackError, retryable = true): string {
         case "settings":
             return "Could not read this profile's seek intervals. Check the connection and retry.";
         case "terminal":
-            // The server's sentence for its own refusal (protocol v3 §7.3).
             return error.message;
         case "unavailable":
             return translate("error.capability_unsupported");
@@ -175,14 +175,14 @@ export function mountPlayerCard(controls: PlayerControls, baseUrl: string, exits
     let shown: "up_next" | "error" | undefined;
     let shownNext: PlayRequest | undefined;
     let shownDeck: readonly PlayRequest[] = [];
-    let overVideo = false;
+    let awaitingAction = false;
     /** Retry plays the title again, where a settings error only reads the settings again. */
     let retriesPlayback = false;
-    let drawnBackdropStill: string | undefined;
     let drawnBackdropClip: string | undefined;
     let drawnHero: string | undefined;
     const failure = el("div", "player-error");
     failure.setAttribute("role", "alert");
+    failure.addEventListener("focusout", () => { awaitingAction = false; });
     const shuffleBadge = el("div", "player-shuffle-badge");
     shuffleBadge.hidden = true;
     const nextHeading = el("div", "player-next-heading");
@@ -198,6 +198,7 @@ export function mountPlayerCard(controls: PlayerControls, baseUrl: string, exits
     // The show's art fills the page.
     const nextBackdrop = el("div", "player-next-backdrop");
     const nextBackdropArt = el("div", "player-next-backdrop-art");
+    const loadBackdrop = backdropImage(nextBackdropArt);
     nextBackdrop.append(nextBackdropArt);
     nextBackdrop.hidden = true;
     const ring = countdownRing();
@@ -287,11 +288,7 @@ export function mountPlayerCard(controls: PlayerControls, baseUrl: string, exits
         const still = next === undefined ? artworkUrl(model.finishedBackdropUrl, baseUrl)
             : artworkUrl(next.seriesBackdropUrl ?? model.finishedBackdropUrl, baseUrl) ?? (next.hideBackdrop === true ? undefined : artworkUrl(next.backdropUrl, baseUrl));
         nextBackdrop.hidden = false;
-        const image = still === undefined ? "none" : `url("${still}")`;
-        if (drawnBackdropStill !== image) {
-            drawnBackdropStill = image;
-            nextBackdropArt.style.backgroundImage = image;
-        }
+        loadBackdrop(still === undefined && model.working ? null : still);
         // The video plays under the page, so while it does the layer leaves the preview clear (Apple draws it above).
         const clipPath = model.overVideo ? upNextPreviewClip(upNextPreviewLeft(UP_NEXT_SCREEN.width, textIsRightToLeft())) : "none";
         if (drawnBackdropClip !== clipPath) {
@@ -340,10 +337,9 @@ export function mountPlayerCard(controls: PlayerControls, baseUrl: string, exits
             }
         }
     };
-    const drawUpNext = (model: UpNextModel, takesFocus: boolean): void => {
+    const drawUpNext = (model: UpNextModel): void => {
         shownNext = model.next;
         shownDeck = model.deck;
-        overVideo = model.overVideo;
         synopsis.textContent = model.next?.overview ?? "";
         drawBackdrop(model);
         drawDeck(model);
@@ -361,20 +357,20 @@ export function mountPlayerCard(controls: PlayerControls, baseUrl: string, exits
         failureTitle.classList.toggle("player-next-working", model.working);
         failureText.textContent = model.message;
         ring.set(model.countdown, model.countdownTotal);
-        if (takesFocus && (!failure.contains(document.activeElement) || (document.activeElement instanceof HTMLElement && document.activeElement.hidden))) preferred().focus();
     };
     const drawError = (view: Extract<PlaybackView, { readonly phase: "error" }>, appearing: boolean, takesFocus: boolean): void => {
         retriesPlayback = view.retryable === true;
         // PlayerViewModel.retryButtonTitle (silo-apple 3289bedb, PlayerViewModel.swift:518-520): lost connection uses "Try again", other errors use "Retry".
         labelWithSymbol(retry, arrowCounterclockwiseIcon(), translate(view.error.kind === "network" && view.error.noResponse !== true ? "common.tryAgain" : "common.retry"), { size: 25, gap: 16 });
         retry.hidden = view.error.kind !== "settings" && !view.retryable;
-        failureTitle.textContent = translate("player.error.cantPlayTitle");
+        failureTitle.textContent = view.error.kind === "terminal" && view.error.heading !== undefined
+            ? view.error.heading : translate("player.error.cantPlayTitle");
         failureText.textContent = errorText(view.error, view.retryable === true);
         // TVPlayerErrorCard seeds focus each time it appears, and again when the TV wakes with no pill holding it.
         const held = document.activeElement === back || (document.activeElement === retry && !retry.hidden);
         if (takesFocus && (appearing || !held)) preferred().focus();
     };
-    const preferred = (): HTMLButtonElement => shown === "up_next" && !next.hidden ? next : !retry.hidden ? retry : shown === "up_next" && overVideo ? keep : back;
+    const preferred = (): HTMLButtonElement => !next.hidden ? next : !retry.hidden ? retry : !keep.hidden ? keep : back;
 
     return {
         element: failure,
@@ -391,7 +387,14 @@ export function mountPlayerCard(controls: PlayerControls, baseUrl: string, exits
             if (shown === "error") labelWithSymbol(back, chevronBackwardIcon(), translate("player.goBack"), { size: 25, gap: 16 });
             else labelWithSymbol(back, closeIcon(), translate("upNext.close"), { size: 24, gap: 16 });
             if (model !== undefined) {
-                drawUpNext(model, takesFocus);
+                drawUpNext(model);
+                // An early stop can offer Keep Watching only after STOP, then Play Next after the lookup.
+                const follow = awaitingAction && model.keepWatching && !model.retryable;
+                const active = document.activeElement;
+                if (takesFocus && (follow || !failure.contains(active) || (active instanceof HTMLElement && active.hidden))) {
+                    preferred().focus();
+                    awaitingAction = view.phase === "completion" && (view.state === "finalizing" || view.state === "resolving");
+                }
                 return shown;
             }
             // Reset Up Next-only controls and layers only when leaving Up Next; hiding them before re-applying
@@ -402,6 +405,7 @@ export function mountPlayerCard(controls: PlayerControls, baseUrl: string, exits
             nextSpinner.hidden = true;
             drawShuffle(undefined, undefined);
             nextSeries.hidden = nextBackdrop.hidden = true;
+            loadBackdrop(undefined);
             failureTitle.classList.remove("player-next-episode-title", "player-next-working");
             failure.classList.remove("player-next-no-deck");
             drawnHero = undefined;

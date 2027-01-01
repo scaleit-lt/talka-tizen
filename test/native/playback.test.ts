@@ -485,6 +485,24 @@ test("the last part of a Shuffle pick refreshes the Shuffle once, after the earl
     r.controller.destroy();
 });
 
+test("an early Shuffle stop gets the full warning after checking for a later part (#1360)", async () => {
+    const r = await rig();
+    scriptParts(r, [PART_VERSIONS[0] as Record<string, unknown>]);
+    r.h.fake.script("/shuffles/sh1", shuffleAnswer(MOVIE.contentId, MOVIE.contentId));
+    await playMovie(r, { ...MOVIE, shuffleId: "sh1", startSeconds: 0 });
+    const parts = r.h.fake.hold("/watch/movie-1");
+    r.avplay.tick(600000);
+    r.avplay.listener?.onstreamcompleted();
+    await r.h.clock.advance(3000);
+    assert.equal(last(r.views).phase, "loading");
+    parts.release();
+    await r.h.clock.advance(5999);
+    assert.equal(completion(r).showConnectionLost, true);
+    await r.h.clock.advance(1);
+    assert.equal(completion(r).showConnectionLost, false);
+    r.controller.destroy();
+});
+
 test("a Shuffle pick with no later part refreshes the Shuffle", async () => {
     const r = await rig();
     scriptParts(r, [PART_VERSIONS[0] as Record<string, unknown>]);
@@ -534,9 +552,22 @@ test("a Shuffle pick entering the prompt window offers the announced pick before
     assert.equal(card.next?.contentId, "movie-2");
     assert.equal(card.shuffle, true);
     assert.equal(card.status, "Up Next at Random");
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.nextButton === "shuffle");
     assert.equal(card.countdown, 20, "Auto-play counts down to the end, as for a next episode");
     assert.equal(shuffleReads(r), 1);
     assert.equal(ops(r.h).includes("DELETE /playback/S1"), false, "the pick keeps playing");
+    r.controller.destroy();
+});
+
+test("the Shuffle button reopens the announced pick without another request", async () => {
+    const r = await shufflePreEnd(true);
+    r.controller.keepWatching();
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.upNext === undefined && view.nextButton === "shuffle");
+    r.controller.showUpNext();
+    assert.equal(upNext(r).next?.contentId, "movie-2");
+    assert.equal(shuffleReads(r), 1);
     r.controller.destroy();
 });
 
@@ -1593,6 +1624,21 @@ test("skips pressed during a channel track change add up from the newest target"
     }
 });
 
+test("a 410 on a scheduled channel closes for the channel player, without a card", async () => {
+    let channel: NonNullable<PlaybackDeps["channel"]>;
+    const r = await rig("p-owner", undefined, undefined, undefined, undefined, h => {
+        channel = { pause: undefined, aspect: "Fit", sleepTimer: new AudiobookSleepTimer(h.clock, () => {}, () => {}) };
+        return { channel };
+    });
+    const id = await playMovie(r, { ...MOVIE, tvReceivedAt: r.h.clock.now() });
+    r.server.endByAdmin(id);
+    await r.h.clock.advance(10000);
+    assert.equal(last(r.views).phase, "closed");
+    assert.deepEqual(r.exits, ["end:ended_by_server"]);
+    assert.equal(r.views.some(view => view.phase === "error"), false);
+    r.controller.destroy();
+});
+
 for (const intent of ["live", "play", "live-then-pause"] as const) test(`a waiting channel skip keeps ${intent} during a track change`, async () => {
     let channel: NonNullable<PlaybackDeps["channel"]>;
     const r = await rig("p-owner", undefined, undefined, undefined, undefined, h => {
@@ -1959,7 +2005,7 @@ test("a recap skip queued behind a subtitle switch settles after its reanchor", 
     await r.h.clock.advance(0);
     assert.equal(r.avplay.calls.at(-1), "seekTo 45000", "the queued recap reanchor runs after the subtitle switch starts");
     r.avplay.finishSeek("InvalidStateError");
-    r.avplay.tick(1000);
+    r.avplay.tick(13_000);
     assert.deepEqual(r.avplay.calls.filter(call => call.startsWith("seekTo")), ["seekTo 12500", "seekTo 45000", "seekTo 45000"], "the failed queued reanchor releases the recap claim for retry");
     r.controller.destroy();
 });
@@ -2333,9 +2379,9 @@ test("confirmed 15/45 deltas clamp in the real controller at zero and source dur
     const settings = new FakeSettings(r.h.fake);
     settings.profile().set(SEEK_BACK_KEY, 15);
     settings.profile().set(SEEK_FORWARD_KEY, 45);
-    r.server.next.push({ durationSeconds: 200, timeline: { source_start_seconds: 100, player_start_seconds: 100, timeline_offset_seconds: 0 } });
+    r.server.next.push({ durationSeconds: 200 });
     try {
-        await playMovie(r);
+        await playMovie(r, { ...MOVIE, startSeconds: 5 });
         r.avplay.tick(5000);
         r.controller.seekBy(-15);
         assert.equal(r.avplay.calls[r.avplay.calls.length - 1], "seekTo 0");
@@ -3283,6 +3329,59 @@ test("a replan whose answer is lost is resent unchanged; a new replan gets a new
     assert.equal(next.attempt_count, 2);
 });
 
+for (const first of [0, 595, 599.999]) test(`a first clock reading of ${first}s cannot rewind a 600s resume point`, async () => {
+    const r = await rig();
+    await playMovie(r, { ...MOVIE, startSeconds: 600 });
+    r.avplay.tick(first * 1000);
+    await r.h.clock.advance(10_000);
+    assert.equal(only(bodies(r.h, "/progress")).position, 600);
+    r.avplay.tick(596_000);
+    await r.h.clock.advance(10_000);
+    assert.deepEqual(bodies(r.h, "/progress").map(body => body.position), [600, 596]);
+});
+
+test("a backward seek before the first clock reading keeps the viewer's earlier position", async () => {
+    const r = await rig();
+    await playMovie(r, { ...MOVIE, startSeconds: 600 });
+    r.controller.seekBy(-10);
+    r.avplay.finishSeek();
+    r.avplay.tick(591_000);
+    await r.h.clock.advance(10_000);
+    assert.equal(only(bodies(r.h, "/progress")).position, 591);
+});
+
+test("a replacement stream checks its first clock reading in source time before stopping", async () => {
+    const r = await rig();
+    const id = await playMovie(r);
+    r.avplay.tick(600_000);
+    r.server.next.push({
+        delivery: "server_remux_hls",
+        timeline: { source_start_seconds: 600, stream_origin_seconds: 594, player_start_seconds: 6, timeline_offset_seconds: 594 },
+    });
+    r.controller.selectSubtitle("file:42:subtitle:1");
+    await r.h.clock.advance(0);
+    assert.equal(only(bodies(r.h, "/replan")).position_seconds, 600);
+    await finishReplacement(r);
+    assert.equal(r.avplay.positionMs, 6000);
+    r.avplay.tick(1000);
+    r.controller.back();
+    await r.h.clock.advance(0);
+    assert.equal(only(bodies(r.h, "/playback/" + id)).position, 600);
+});
+
+test("a replacement session keeps its resume point on the first clock reading", async () => {
+    const r = await rig();
+    const id = await playMovie(r);
+    r.avplay.tick(600_000);
+    r.server.sessions.delete(id);
+    await r.h.clock.advance(10_000);
+    assert.deepEqual(bodies(r.h, "/start").map(body => body.start_position), [12.5, 600]);
+    await finishReplacement(r);
+    r.avplay.tick(0);
+    await r.h.clock.advance(10_000);
+    assert.deepEqual(bodies(r.h, "/progress").map(body => body.position), [600, 600]);
+});
+
 test("an offset timeline reports source time and reanchors seeks through the server", async () => {
     const r = await rig();
     r.server.next.push({
@@ -3320,6 +3419,121 @@ test("an offset timeline reports source time and reanchors seeks through the ser
     r.avplay.finishPrepare();
     await r.h.clock.advance(0);
     assert.equal(r.avplay.calls[r.avplay.calls.length - 1], "seekTo 600000");
+});
+
+for (const [name, start, skips, targets] of [
+    ["five forward", 100, [10, 10, 10, 10, 10], [110, 150]],
+    ["reverse to the first target", 100, [10, 10, -10], [110]],
+    ["file start", 15, [-10, -10, -10], [5, 0]],
+    ["file end", 7185, [10, 10, 10], [7195, 7200]],
+] as const) test(`skips across a seek reload keep only the newest target: ${name}`, async t => {
+    const r = await rig();
+    t.after(() => r.controller.destroy());
+    const plan = (at: number) => ({ delivery: "server_remux_hls", durationSeconds: 7200,
+        timeline: { can_seek_anywhere: false, source_start_seconds: at, stream_origin_seconds: at, timeline_offset_seconds: at, player_start_seconds: 0 } });
+    r.server.next.push(plan(start), ...targets.map(plan));
+    const id = await playMovie(r);
+    const hold = r.h.fake.hold(`/playback/${id}/replan`);
+    r.controller.seekBy(skips[0]);
+    await r.h.clock.advance(0);
+    r.controller.seekBy(skips[1]);
+    hold.release();
+    await r.h.clock.advance(0);
+    for (const delta of skips.slice(2)) r.controller.seekBy(delta);
+    assert.equal(bodies(r.h, "/replan").length, 1);
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    assert.deepEqual(bodies(r.h, "/replan").map(body => body.position_seconds), targets);
+    if (targets.length === 2) r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    const view = last(r.views);
+    assert.equal(view.phase, "playing");
+    assert.equal(view.positionSeconds, targets.at(-1));
+    assert.equal(r.avplay.urls.length, 1 + targets.length);
+});
+
+test("a failed seek reload discards the next skip", async t => {
+    const r = await rig();
+    t.after(() => r.controller.destroy());
+    r.server.next.push({ timeline: { can_seek_anywhere: false } }, { terminal: "source_unreadable" });
+    await playMovie(r);
+    r.controller.seekBy(10);
+    r.controller.seekBy(10);
+    await r.h.clock.advance(0);
+    assert.equal(last(r.views).phase, "error");
+    await playMovie(r);
+    assert.equal(only(bodies(r.h, "/replan")).position_seconds, 22.5);
+    assert.equal(r.avplay.state, "PLAYING");
+});
+
+for (const failure of ["PLAYER_ERROR_NOT_SUPPORTED_FORMAT", "PLAYER_ERROR_CONNECTION_FAILED", "lost reply"]) test(`a seek reload ending in ${failure} lands once on the newest skip`, async t => {
+    const r = await rig();
+    t.after(() => r.controller.destroy());
+    const plan = (at: number) => ({ delivery: "server_remux_hls", durationSeconds: 7200,
+        timeline: { can_seek_anywhere: false, source_start_seconds: at, stream_origin_seconds: at, timeline_offset_seconds: at, player_start_seconds: 0 } });
+    r.server.next.push(plan(100), plan(110), plan(130));
+    const id = await playMovie(r);
+    const lost = failure === "lost reply";
+    if (lost) r.h.fake.dropNextAnswer(`/playback/${id}/replan`);
+    r.controller.seekBy(10);
+    if (!lost) await r.h.clock.advance(0);
+    r.controller.seekBy(10);
+    r.controller.seekBy(10);
+    if (!lost) r.avplay.finishPrepare(failure);
+    await r.h.clock.advance(5000);
+    assert.deepEqual(bodies(r.h, "/replan").map(body => [body.operation, body.position_seconds]),
+        lost ? [["seek_reanchor", 110], ["seek_reanchor", 110]] : [["seek_reanchor", 110], ["failure_recovery", 130]]);
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    if (lost) r.avplay.finishPrepare();
+    await r.h.clock.advance(5000);
+    const view = last(r.views);
+    assert.equal(view.phase, "playing");
+    assert.equal(view.positionSeconds, 130);
+    assert.equal(bodies(r.h, "/replan").length, lost ? 3 : 2, "the newest skip runs once");
+});
+
+test("a missing session during a seek reload starts once at the newest skip", async t => {
+    const r = await rig();
+    t.after(() => r.controller.destroy());
+    const plan = (at: number) => ({ delivery: "server_remux_hls", durationSeconds: 7200,
+        timeline: { can_seek_anywhere: false, source_start_seconds: at, stream_origin_seconds: at, timeline_offset_seconds: at, player_start_seconds: 0 } });
+    r.server.next.push(plan(100), plan(130));
+    const id = await playMovie(r);
+    r.h.fake.script(`/playback/${id}/replan`, problem(404, "not_found", "Not found"));
+    r.controller.seekBy(10);
+    r.controller.seekBy(10);
+    r.controller.seekBy(10);
+    await r.h.clock.advance(5000);
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(5000);
+    assert.equal(bodies(r.h, "/start").length, 2);
+    assert.equal(bodies(r.h, "/start")[1]?.start_position, 130);
+    assert.equal(bodies(r.h, "/replan").length, 1, "no second reload");
+});
+
+test("a skip queued behind a seek is dropped with a lost stream and does not run after a later seek", async t => {
+    const r = await rig();
+    t.after(() => r.controller.destroy());
+    await playMovie(r);
+    r.avplay.tick(60000);
+    r.controller.seekBy(10);
+    r.controller.seekBy(10);
+    r.avplay.listener?.onerror("PLAYER_ERROR_CONNECTION_FAILED");
+    await r.h.clock.advance(5000);
+    r.avplay.finishSeek();
+    await r.h.clock.advance(0);
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    r.avplay.finishSeek();
+    await r.h.clock.advance(0);
+    assert.equal(last(r.views).phase, "playing");
+    const seeks = () => r.avplay.calls.filter(call => call.startsWith("seekTo"));
+    const before = seeks().length;
+    r.controller.seekBy(-10);
+    assert.equal(seeks().length, before + 1);
+    for (let pending = 0; pending < 3; pending++) try { r.avplay.finishSeek(); await r.h.clock.advance(0); } catch { break; }
+    assert.equal(seeks().length, before + 1, "the old skip stays dropped");
 });
 
 test("an old stream completing during a held seek reanchor cannot end the replacement", async () => {
@@ -3431,7 +3645,7 @@ for (const [name, start, skips, outcome, landing] of [
     ["two skips behind a failed seek", 30, [30, -10, -10], "fails", 10],
 ] as const) test(`${name} where each press is held at 0 and the duration`, async () => {
     const r = await rig();
-    await playMovie(r);
+    await playMovie(r, { ...MOVIE, startSeconds: start });
     r.avplay.tick(start * 1000);
     for (const skip of skips) r.controller.seekBy(skip);
     r.avplay.finishSeek(outcome === "fails" ? "UnknownError" : undefined);
@@ -3462,18 +3676,66 @@ test("Rewind after a finished Fast Forward measures from the Fast Forward's land
     assert.equal(r.avplay.calls.filter(call => call.startsWith("seekTo ")).at(-1), "seekTo 50000");
 });
 
-test("410 playback_session_ended leaves playback without a new session or stop", async () => {
+const neutralEnd = "This playback session ended. Start playing again.";
+for (const path of ["progress", "replan"] as const) {
+    for (const [reason, message] of [
+        ["admin", "An administrator ended this playback session."],
+        ["no_progress", "Playback stopped because it stalled for too long."],
+        [undefined, neutralEnd],
+        ["future_reason", neutralEnd],
+        [42, neutralEnd],
+        ["unreadable", neutralEnd],
+    ] as const) test(`410 on ${path} explains the end until dismissed (${reason ?? "missing reason"})`, async () => {
+        const r = await rig();
+        const id = await playMovie(r);
+        const refusal = problem(410, "playback_session_ended", "Private title");
+        r.h.fake.script(`/playback/${id}/${path}`, reason === "unreadable" ? { status: 410, text: "Private body" } : {
+            ...refusal, body: { ...refusal.body as object, reason, detail: "Private detail" },
+        });
+        r.avplay.tick(20000);
+        if (path === "replan") r.avplay.listener?.onerror("PLAYER_ERROR_CONNECTION_FAILED");
+        await r.h.clock.advance(path === "replan" ? 1000 : 10000);
+        assert.equal(r.avplay.state, "NONE");
+        const view = last(r.views);
+        assert.equal(view.phase, "error");
+        assert.equal(view.retryable, false);
+        assert.equal(view.error.kind, "terminal");
+        assert.equal(view.error.message, message);
+        const trace = r.controller.incidentTrace();
+        assert.ok(trace);
+        const incident = playbackIncident(trace, view.error);
+        assert.ok(incident);
+        assert.equal(incident.http, 410);
+        assert.equal(incidentAutoEligible(incident), false);
+        assert.doesNotMatch(JSON.stringify({ view, incident }), /Private|future_reason/);
+
+        const requests = ["GET /playback/capabilities", "POST /playback/start", `POST /playback/S1/${path}`];
+        assert.deepEqual(ops(r.h), requests);
+        await r.h.clock.advance(60000);
+        assert.deepEqual(last(r.views), view);
+        assert.deepEqual(r.exits, []);
+        assert.deepEqual(ops(r.h), requests);
+        r.controller.back();
+        await r.h.clock.advance(0);
+        assert.deepEqual(r.exits, ["end:ended_by_server"]);
+        assert.deepEqual(ops(r.h), requests);
+        r.controller.destroy();
+    });
+}
+
+test("a 410 on route recovery before the first picture never replaces the session", async () => {
     const r = await rig();
-    const id = await playMovie(r);
-    r.server.endByAdmin(id);
-    await r.h.clock.advance(10000);
-    assert.equal(r.avplay.state, "NONE");
-    assert.deepEqual(r.exits, ["end:ended_by_server"]);
-    const count = ops(r.h).length;
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(0);
+    r.server.endByAdmin(only(sessionIds(r.server)));
+    r.avplay.finishPrepare("NotSupportedError");
     await r.h.clock.advance(60000);
-    assert.equal(ops(r.h).length, count);
-    assert.equal(ops(r.h).filter((op) => op === "POST /playback/start").length, 1);
-    assert.equal(ops(r.h).filter((op) => op.startsWith("DELETE")).length, 0);
+    assert.deepEqual(ops(r.h), ["GET /playback/capabilities", "POST /playback/start", "POST /playback/S1/replan"]);
+    const view = last(r.views);
+    assert.equal(view.phase, "error");
+    assert.equal(view.retryable, false);
+    assert.deepEqual(r.exits, []);
+    r.controller.destroy();
 });
 
 test("a progress 410 after the first frame reports that playback was paused too long", async () => {
@@ -3695,6 +3957,11 @@ async function episodeTracks(missing = false, showForced = false) {
     return r;
 }
 
+function startWithSavedSubtitle(r: Rig & { catalog: FakeCatalog }, subtitle: number): void {
+    r.catalog.watchOverrides.set(EPISODE.contentId, { effective_subtitle_track_signature: r.server.file("42").inventory[subtitle] });
+    r.server.next.push({ subtitle });
+}
+
 async function changeEpisodeTrack(r: Rig, kind: "audio" | "subtitle", ordinal?: number): Promise<void> {
     if (kind === "audio") r.controller.selectAudio(`file:42:audio:${ordinal}`);
     else r.controller.selectSubtitle(ordinal === undefined ? undefined : `file:42:subtitle:${ordinal}`);
@@ -3750,7 +4017,7 @@ test("an audio pick leaves primary subtitles alone and a subtitle pick leaves au
     for (const audio of [true, false]) {
         const r = await episodeTracks();
         t.after(() => r.controller.destroy());
-        if (audio) r.server.next.push({ subtitle: 3 });
+        if (audio) startWithSavedSubtitle(r, 3);
         else r.server.automaticAudioIndex = 1;
         await playMovie(r, EPISODE);
         if (audio) await changeEpisodeTrack(r, "audio", 1);
@@ -3764,7 +4031,7 @@ test("explicit episode Off keeps the Profile's forced subtitle rule through Up N
     for (const forced of [false, true]) {
         const r = await episodeTracks(false, forced);
         t.after(() => r.controller.destroy());
-        r.server.next.push({ subtitle: 3 });
+        startWithSavedSubtitle(r, 3);
         await playMovie(r, EPISODE);
         await changeEpisodeTrack(r, "subtitle");
         await autoplayEpisode(r);
@@ -3965,7 +4232,7 @@ for (const pick of ["audio", "subtitle"] as const) {
         for (const [outcome, decision] of Object.entries(fallback)) {
             const r = await episodeTracks();
             t.after(() => r.controller.destroy());
-            if (pick === "audio") r.server.next.push({ subtitle: 1 });
+            if (pick === "audio") startWithSavedSubtitle(r, 1);
             await playMovie(r, EPISODE);
             r.server.next.push({ audio: pick === "audio" ? 1 : 0, subtitle: 1, hlsRenditions: [], timeline: { player_start_seconds: 0 } }, decision);
             if (pick === "audio") r.controller.selectAudio("file:42:audio:1");
@@ -4068,6 +4335,7 @@ test("secondary, session-only and scheduled episode tracks stay out of library p
     t.after(() => r.controller.destroy());
     const file = r.server.file("42");
     r.server.files.set("42", { ...file, inventory: file.inventory.map((track, index) => index === 4 ? { ...track, url: `${String(track.url)}&token=synthetic` } : track) });
+    r.catalog.watchOverrides.set(EPISODE.contentId, { effective_subtitle_track_signature: file.inventory[0] });
     r.server.next.push({ subtitle: 0, subtitleArtifact: { url: `${r.h.fake.origin}/api/v2/captions?token=synthetic`, format: "vtt", timing_origin_seconds: 0 } });
     r.h.fake.script("/captions?token=synthetic", { status: 200, text: "WEBVTT\n\n00:01.000 --> 00:04.000\nPrimary" });
     r.h.fake.script(SECONDARY_PATH, { status: 200, text: "WEBVTT\n\n00:01.000 --> 00:04.000\nSecondary" });
@@ -4080,6 +4348,7 @@ test("secondary, session-only and scheduled episode tracks stay out of library p
     r.server.next.push({ subtitle: 4 });
     await changeEpisodeTrack(r, "subtitle", 4);
     assert.deepEqual(playingTracks(r), ["file:42:audio:0", "file:42:subtitle:4"]);
+    r.catalog.watchOverrides.delete(EPISODE.contentId);
     await playMovie(r, { ...EPISODE, tvReceivedAt: r.h.clock.now() });
     await changeEpisodeTrack(r, "audio", 1);
     await changeEpisodeTrack(r, "subtitle", 3);
@@ -4111,7 +4380,7 @@ test("explicit Off on an already silent episode saves Off without changing the s
 test("confirming the current episode tracks remembers them without reopening the file (#1333)", async t => {
     const r = await episodeTracks();
     t.after(() => r.controller.destroy());
-    r.server.next.push({ subtitle: 3 });
+    startWithSavedSubtitle(r, 3);
     await playMovie(r, EPISODE);
     assert.deepEqual(playingTracks(r), ["file:42:audio:0", "file:42:subtitle:3"]);
     assert.deepEqual(episodeWrites(r), []);
@@ -4790,6 +5059,7 @@ test("Show Next Up Off suppresses the automatic panel but leaves manual Play Nex
     await r.h.clock.advance(0);
     const view = last(r.views);
     assert.ok(view.phase === "playing" && view.episodes);
+    assert.equal(view.nextButton, "episode");
     assert.equal(view.upNext, undefined);
     assert.equal(view.hud?.autoNext, undefined);
     r.controller.showUpNext();
@@ -5144,9 +5414,8 @@ test("a delayed prompt cannot appear after seeking out of its window, and an ope
     r.controller.destroy();
 });
 
-// PlayerViewModel.canShowNextUpScreen (silo-apple main f70e16a, :1598-1603) shows Show Up Next for On Deck items, and Apple reads them
-// once the item loads (:6604-6607). A movie mid-playback with On Deck items therefore offers the button from the start (#698).
-test("a movie with On Deck items offers Show Up Next from the start, without opening Up Next", async () => {
+// TVPlayerTransportCluster.swift:96-103 at 9cf66a72 keeps On Deck separate from the Next episode button.
+test("a movie with On Deck items keeps On Deck without offering Next episode", async () => {
     const r = await autoplayRig(false);
     r.catalog.fileIds.set("movie:m0001", "42");
     r.server.items.set("movie:m0001", ["42"]);
@@ -5155,6 +5424,7 @@ test("a movie with On Deck items offers Show Up Next from the start, without ope
     const view = last(r.views);
     assert.ok(view.phase === "playing");
     assert.equal(view.episodes, true, "the On Deck read ran at the first frame and found items");
+    assert.equal(view.nextButton, undefined, "a film has no next episode");
     assert.equal("upNext" in view, false, "far from the end nothing opens by itself");
     assert.ok(r.h.fake.requests.some(q => q.path.startsWith("/home/sections")), "the On Deck read went out without Up Next being opened");
     r.controller.showUpNext();
@@ -6149,6 +6419,21 @@ test("a stream that ends early offers Keep Watching on the finished card, which 
     assert.equal(bodies(r.h, "/start").length, 2);
     assert.equal(bodies(r.h, "/start")[1]?.start_position, 600);
     assert.equal(bodies(r.h, "/start")[1]?.file_id, EPISODE.fileId);
+    r.controller.destroy();
+});
+
+test("a Watch Party request without room sync reaches the early end card without a connection warning (#1360)", async () => {
+    const r = await autoplayRig(false);
+    await playMovie(r, { ...EPISODE, watchParty: true });
+    const view = last(r.views);
+    assert.ok(view.phase === "playing");
+    assert.equal(view.nextButton, undefined);
+    r.avplay.tick(600000);
+    r.avplay.listener?.onstreamcompleted();
+    assert.equal(completion(r).showConnectionLost, undefined);
+    await r.h.clock.advance(0);
+    assert.equal(completion(r).offersKeepWatching, true);
+    assert.equal(completion(r).showConnectionLost, undefined);
     r.controller.destroy();
 });
 
@@ -8000,7 +8285,7 @@ test("a track retimed while it is not shown is read again when chosen, not serve
     r.h.fake.script(`/subtitles/42/sync/${SYNC_KEY}`,
         { status: 202, body: { subtitle: syncState({ sync: syncJob("pending", { phase: "queued", progress: 0 }) }) } },
         { status: 200, body: { subtitle: syncState({ timing: { offset_ms: -3000, scale: 1 }, sync: syncJob("synced", { result: { offset_ms: -3000, scale: 1 } }) }) } });
-    await playMovie(r);
+    await playMovie(r, { ...MOVIE, startSeconds: 0 });
     await r.h.clock.advance(0);
     r.controller.selectSecondarySubtitle("file:42:subtitle:4");
     await r.h.clock.advance(0);
@@ -8072,7 +8357,7 @@ test("a hidden track's retime is not served from a stale cached copy: the server
         r.h.fake.script(`/subtitles/42/sync/${SYNC_KEY}`,
             { status: 202, body: { subtitle: syncState({ sync: syncJob("pending", { phase: "queued", progress: 0 }) }) } },
             { status: 200, body: { subtitle: syncState({ timing: { offset_ms: -3000, scale: 1 }, sync: syncJob("synced", { result: { offset_ms: -3000, scale: 1 } }) }) } });
-        await playMovie(r);
+        await playMovie(r, { ...MOVIE, startSeconds: 0 });
         await r.h.clock.advance(0);
         r.controller.selectSecondarySubtitle("file:42:subtitle:4");
         await r.h.clock.advance(0);

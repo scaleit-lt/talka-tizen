@@ -16,7 +16,7 @@ export class TitleAhead {
     private reads: AbortController | undefined;
     private version = 0;
     private complete = false;
-    private readonly answers = new Map<string, { readonly body: Promise<unknown>; readonly at: number }>();
+    private readonly answers = new Map<string, { readonly body: Promise<unknown>; readonly at: number; readonly order: number }>();
     private cancel = (): void => undefined;
     private path: string | undefined;
     private begin = (): void => undefined;
@@ -24,13 +24,15 @@ export class TitleAhead {
     private readonly fetch: (spec: RequestSpec<unknown>) => Promise<unknown>;
     private readonly changes: () => number;
     private readonly free: () => boolean;
+    private readonly stamp: () => number;
 
-    /** `changes` counts what was dropped from the cache; `free` is false while something else must go first. */
-    constructor(clock: Clock, fetch: (spec: RequestSpec<unknown>) => Promise<unknown>, changes: () => number, free: () => boolean) {
+    /** `changes` counts what was dropped from the cache; `free` is false while something else must go first; `stamp` orders a request among the flag reads. */
+    constructor(clock: Clock, fetch: (spec: RequestSpec<unknown>) => Promise<unknown>, changes: () => number, free: () => boolean, stamp: () => number = () => 0) {
         this.clock = clock;
         this.fetch = fetch;
         this.changes = changes;
         this.free = free;
+        this.stamp = stamp;
     }
 
     /** The remote is on this title's card. `next` names what its page reads after the title itself. */
@@ -67,12 +69,12 @@ export class TitleAhead {
         return this.answers.get(request.path)?.body.then(body => request.decode(body));
     }
 
-    /** Reads for a title being opened: the answer held or on its way when there is one, else Silo's. Each is used once. */
-    read<T>(request: RequestSpec<T>, otherwise: (request: RequestSpec<T>) => Promise<T>): Promise<T> {
+    /** Reads for a title being opened: the answer held or on its way when there is one, else Silo's. Each is used once. `served` gets the stamp of a held answer. */
+    read<T>(request: RequestSpec<T>, otherwise: (request: RequestSpec<T>) => Promise<T>, served: (stamp: number) => void = () => undefined): Promise<T> {
         const held = this.answers.get(request.path);
         this.answers.delete(request.path);
         if (held === undefined || this.version !== this.changes() || this.clock.now() - held.at > FRESH_MS) return otherwise(request);
-        return held.body.then(body => request.decode(body), () => otherwise(request));
+        return held.body.then(body => { served(held.order); return request.decode(body); }, () => otherwise(request));
     }
 
     /** Whether everything this title's page waits for is here, so it can be drawn without its loading page first. */
@@ -104,8 +106,9 @@ export class TitleAhead {
     }
 
     private ask(spec: RequestSpec<unknown>, signal: AbortSignal): Promise<unknown> {
+        const order = this.stamp();
         const body = this.fetch({ ...spec, signal, decode: answer => answer });
-        this.answers.set(spec.path, { body, at: this.clock.now() });
+        this.answers.set(spec.path, { body, at: this.clock.now(), order });
         return body;
     }
 }

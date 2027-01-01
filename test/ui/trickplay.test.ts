@@ -133,25 +133,32 @@ async function open(timelineOffset = 0, intervals?: { backward: number; forward:
     await page.waitForFunction(() => window.trickplay.avplay.calls.some((call) => call.startsWith("seekTo")));
     await page.evaluate(() => window.trickplay.avplay.finishSeek());
     await page.waitForFunction(() => window.trickplay.avplay.state === "PLAYING");
-    // Navigation resumes the fake clock. Hold it so a skip preview stays until the test commits it.
+    // Navigation resumes the fake clock. Hold it for the timeline preview checks.
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2000));
+    // These journeys start on the timeline, one Up from Play/Pause.
+    if (BASELINE === undefined) await remote(page, 38);
+    assert.equal(await focus(page), "position");
     return { page, fake, playback, previews, sheets, errors,
         status(value: number) { sheetStatus = value; }, offline() { offline = true; },
         holdImage(fn: () => Promise<void>) { holdImage = fn; },
         async close() { await page.evaluate(() => window.trickplay.destroy()); await context.close(); } };
 }
 
-const remote = (page: Page, keyCode: number): Promise<void> => page.evaluate((code) => {
-    const target = document.activeElement ?? document.body;
-    target.dispatchEvent(new KeyboardEvent("keydown", { keyCode: code, bubbles: true, cancelable: true }));
-    target.dispatchEvent(new KeyboardEvent("keyup", { keyCode: code, bubbles: true, cancelable: true }));
-}, keyCode);
+const remote = (page: Page, ...keys: number[]): Promise<void> => page.evaluate(codes => {
+    for (const keyCode of codes) {
+        const target = document.activeElement ?? document.body;
+        target.dispatchEvent(new KeyboardEvent("keydown", { keyCode, bubbles: true, cancelable: true }));
+        target.dispatchEvent(new KeyboardEvent("keyup", { keyCode, bubbles: true, cancelable: true }));
+    }
+}, keys);
 const focus = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("data-focus"));
 const capture = async (page: Page, name: string): Promise<void> => { if (CAPTURE !== undefined) await page.screenshot({ path: join(CAPTURE, `${name}.png`), animations: "disabled" }); };
 
+// A tap now seeks immediately. Select on the timeline opens a preview that Back can still cancel.
 test("15/45 previews select thumbnails by resulting source time, independently of ten-second sprite cadence", async () => {
     const r = await open(0, { backward: 15, forward: 45 });
     try {
+        if (BASELINE === undefined) await remote(r.page, 13);
         await remote(r.page, 37);
         assert.match(await r.page.locator(".player-time").innerText(), /^20:10/);
         await r.page.locator(".player-thumbnail:not([hidden]) img").waitFor();
@@ -171,6 +178,7 @@ test("matched native-size seek journey: active JPEG, failure fallback and cancel
     const r = await open();
     try {
         await capture(r.page, "01-playing");
+        if (BASELINE === undefined) await remote(r.page, 13);
         await remote(r.page, 39);
         assert.equal(await focus(r.page), "position");
         assert.match(await r.page.locator(".player-time").innerText(), /^20:35/);
@@ -199,10 +207,13 @@ test("matched native-size seek journey: active JPEG, failure fallback and cancel
         assert.match(await r.page.locator(".player-time").innerText(), /^20:25/);
         assert.equal(await r.page.locator(".player-thumbnail:not([hidden])").count(), 0);
         await capture(r.page, "03-cancel");
-        await r.page.evaluate(() => window.trickplay.avplay.tick(985000));
+        // A stream's first reading cannot fall behind its start, so the earlier position comes second.
+        await r.page.evaluate(() => { window.trickplay.avplay.tick(1225000); window.trickplay.avplay.tick(985000); });
         r.status(403);
         const failed = BASELINE === undefined ? r.page.waitForResponse((response) => response.url().includes("sig=synthetic-2") && response.status() === 403) : Promise.resolve();
-        await remote(r.page, 39);
+        // Let only the final target request the failing sheet. A response between presses could renew it twice.
+        if (BASELINE === undefined) await remote(r.page, 13, 39);
+        else await remote(r.page, 39);
         await failed.catch((error: unknown) => { throw new Error(`Synthetic failure journey: ${JSON.stringify({ sheets: r.sheets.map((sheet) => sheet.url), manifestReads: r.previews.manifestReads, watchReads: r.previews.watchReads })}: ${String(error)}`); });
         if (BASELINE === undefined) {
             await r.page.waitForFunction(() => document.querySelector(".player-thumbnail img") === null);
@@ -238,6 +249,9 @@ test("focus navigation never requests previews; one sheet is reused and carries 
         const opaque = "https://storage.example.test:8443/1.9913.jpg?exp=1&sig=a%2Fb%2B%3D";
         raw.sheets[1] = { index: 1, url: opaque };
         r.previews.manifests.push({ status: 200, body: raw });
+        await remote(r.page, 38);
+        await remote(r.page, 38);
+        await remote(r.page, 13);
         await remote(r.page, 39);
         await r.page.locator(".player-thumbnail:not([hidden])").waitFor();
         await remote(r.page, 39);
@@ -262,6 +276,7 @@ for (const end of ["back", "commit", "profile", "background", "file", "quality",
         try {
             r.holdImage(() => held);
             const requested = r.page.waitForRequest((request) => request.url().includes(".jpg"));
+            await remote(r.page, 13);
             await remote(r.page, 39);
             await requested;
             if (end === "back") await remote(r.page, 10009);
@@ -291,12 +306,13 @@ for (const failure of [401, 404, 503, "offline"] as const) {
             const failed = r.page.waitForResponse((response) => response.url().includes("/trickplay?file_id=42") && r.previews.manifestReads === 2);
             const predicate = (request: Request): boolean => request.url().includes(".jpg?exp=") && request.url().includes("sig=synthetic-2");
             const secondImage = failure === "offline" ? r.page.waitForEvent("requestfailed", { predicate }) : r.page.waitForEvent("requestfinished", { predicate });
-            await remote(r.page, 39);
+            await remote(r.page, 13, 39);
             await failed;
             await secondImage;
             await remote(r.page, 10009);
             // Old focus was "player". Cancelling a preview stays on the scrubber.
             assert.equal(await focus(r.page), "position");
+            await remote(r.page, 13);
             await remote(r.page, 39);
             assert.match(await r.page.locator(".player-time").innerText(), /^20:35/);
             assert.equal(await focus(r.page), "position");
@@ -317,6 +333,7 @@ test("an older held sheet cannot paint the crop for the latest target", { skip: 
     try {
         r.holdImage(() => held);
         const requested = r.page.waitForRequest((request) => request.url().includes(".jpg"));
+        await remote(r.page, 13);
         await remote(r.page, 39);
         await requested;
         await remote(r.page, 39);
@@ -332,6 +349,7 @@ test("an older held sheet cannot paint the crop for the latest target", { skip: 
 test("offset streams preview and cancel in source time, then commit through the controller's player-time mapping", { skip: BASELINE !== undefined }, async () => {
     const r = await open(1222.5);
     try {
+        await remote(r.page, 13);
         await remote(r.page, 39);
         await r.page.locator(".player-thumbnail:not([hidden])").waitFor();
         assert.match(await r.page.locator(".player-time").innerText(), /^20:35/);
@@ -339,6 +357,7 @@ test("offset streams preview and cancel in source time, then commit through the 
         await remote(r.page, 10009);
         assert.match(await r.page.locator(".player-time").innerText(), /^20:25/);
         assert.equal(await r.page.evaluate(() => window.trickplay.avplay.calls.filter((call) => call.startsWith("seekTo")).length), 1);
+        await remote(r.page, 13);
         await remote(r.page, 39);
         await remote(r.page, 13);
         assert.equal(await r.page.evaluate(() => window.trickplay.avplay.calls.filter((call) => call === "seekTo 12500").length), 1);
@@ -374,20 +393,17 @@ test("a plain pause shows no preview card, and a paused timeline scrub keeps App
             const card = box(".player-thumbnail");
             const series = box(".player-series");
             const title = box(".player-overlay .player-title");
-            // The card is pointer-events: none, so hit testing cannot see it. Compare paint order: z-index, then DOM order.
-            const cardNode = document.querySelector(".player-thumbnail")!;
-            const footerNode = document.querySelector(".player-footer")!;
-            const level = (node: Element): number => Number(getComputedStyle(node).zIndex) || 0;
-            const footerPaintsOver = level(footerNode) > level(cardNode) || (level(footerNode) === level(cardNode) && (cardNode.compareDocumentPosition(footerNode) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
-            const painted = (node: Element): boolean => getComputedStyle(node).opacity !== "0" && getComputedStyle(node).visibility === "visible";
-            return { painted: painted(cardNode) && painted(footerNode) && painted(document.querySelector(".player-series")!), cardBottom: card.bottom, seriesTop: series.top, titleTop: title.top, footerPaintsOver };
+            return {
+                headerBottom: Math.max(series.bottom, title.bottom), cardTop: card.top, cardBottom: card.bottom,
+                painted: [".player-thumbnail", ".player-series", ".player-footer"].every(selector => {
+                    const style = getComputedStyle(document.querySelector(selector)!);
+                    return style.opacity !== "0" && style.visibility === "visible";
+                }),
+            };
         });
         await capture(r.page, "06-paused-preview-footer");
-        // titleFooter has no scrub condition and sits after TVScrubPreviewLayer in the ZStack. Its series line
-        // starts 8pt above the card's bottom edge, draws over the card, and the title row clears it.
-        assert.ok(Math.abs(layout.cardBottom - layout.seriesTop - 7.984375) < 0.01, `card bottom ${layout.cardBottom}, series top ${layout.seriesTop}`);
-        assert.ok(layout.titleTop >= layout.cardBottom, `title top ${layout.titleTop}, card bottom ${layout.cardBottom}`);
-        assert.equal(layout.footerPaintsOver, true);
+        assert.equal(layout.cardBottom, 754);
+        assert.ok(layout.headerBottom < layout.cardTop, JSON.stringify(layout));
         assert.equal(layout.painted, true);
         // The title block neither moves nor hides while the card shows.
         assert.deepEqual(await footerTops(), playingTops);

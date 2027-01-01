@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { build } from "esbuild";
 import { FakeCalendar } from "../native/support/fakeCalendar.ts";
-import { FakeHome } from "../native/support/fakeHome.ts";
+import { enrichHome, FakeHome } from "../native/support/fakeHome.ts";
 import { FakeDetails } from "../native/support/fakeDetails.ts";
 import { problem } from "../native/support/fakeSilo.ts";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
@@ -930,17 +930,6 @@ for (const [cors, thumbhash] of [[true, undefined], [false, undefined], [false, 
     }
 });
 
-/** Adds contract members (`CatalogItem` at the pinned SOURCE) the synthetic Home cards lack. */
-function enrichHome(catalog: FakeHome, extra: Record<string, Record<string, unknown>>): void {
-    const route = catalog.route.bind(catalog);
-    catalog.route = (method, path, profile, body) => {
-        const reply = route(method, path, profile, body);
-        if (!path.startsWith("/home/sections") || reply?.status !== 200) return reply;
-        const response = reply.body as { sections: { items: Record<string, unknown>[] }[] };
-        return { ...reply, body: { ...response, sections: response.sections.map(row => ({ ...row, items: row.items.map(item => ({ ...item, ...extra[String(item.content_id)] })) })) } };
-    };
-}
-
 /** Adds item-detail members (`CatalogItemDetail` at the pinned SOURCE) to the synthetic detail answers. */
 function enrichDetails(catalog: FakeHome, extra: Record<string, Record<string, unknown>>): void {
     const route = catalog.route.bind(catalog);
@@ -1511,8 +1500,8 @@ journey("Home poster badges scale from Apple's 185pt poster and Continue Watchin
         };
     });
     assert.deepEqual({ ...bar, share: Math.round(bar.share * 10000) / 10000 }, {
-        height: 4, radius: "2px", background: "rgba(255, 255, 255, 0.2)", leftGap: 0, rightGap: 0, bottomGap: 8,
-        fill: "rgb(237, 237, 237)", fillRadius: "2px", share: Math.round(480 / 1320 * 10000) / 10000, cardRadius: "12px", clip: "hidden",
+        height: 4, radius: "999px", background: "rgba(0, 0, 0, 0.55)", leftGap: 10, rightGap: 10, bottomGap: 8,
+        fill: "rgb(237, 237, 237)", fillRadius: "999px", share: Math.round(480 / 1320 * 10000) / 10000, cardRadius: "12px", clip: "hidden",
     });
 }, catalog => {
     enrichHome(catalog, { ...badgeFields, "movie:m0001": { ...badgeFields["movie:m0001"], position_seconds: 0, duration_seconds: 5400 } });

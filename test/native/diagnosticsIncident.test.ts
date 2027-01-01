@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Clock } from "../../src/api/clock.ts";
 import { AUTO_REPORT_COOLDOWN_MS, DiagnosticsCollector, diagnosticsReportFingerprint, sendDiagnosticsReportFor } from "../../src/diagnostics.ts";
-import { cleanTraceStep, incidentAutoEligible, type PlaybackAttemptTrace, playbackIncident } from "../../src/diagnosticsIncident.ts";
+import { cleanTraceStep, incidentAutoEligible, playbackErrorCode, type PlaybackAttemptTrace, playbackIncident, SERVER_TERMINAL_REASONS as APP_TERMINAL_REASONS } from "../../src/diagnosticsIncident.ts";
 import type { PlaybackError } from "../../src/player/controller.ts";
 import { MemoryPublicStorage } from "./support/keyManager.ts";
+import { PUBLISHED_CODES } from "../../workers/diagnostics-relay/contract.js";
+import { codePhrase } from "../../workers/diagnostics-relay/labels.js";
+import { formatGitHubIssue } from "../../workers/diagnostics-relay/worker.js";
 
 function fakeClock(startMs: number): Clock & { set(ms: number): void } {
     let current = startMs;
@@ -12,6 +15,20 @@ function fakeClock(startMs: number): Clock & { set(ms: number): void } {
 }
 
 const DEVICE = { appVersion: "0.4.1", tvModel: "QA77S95CAWXXY" };
+const SERVER_TERMINAL_REASONS = [
+    "adaptation_exhausted", "adaptation_unavailable", "client_hls_unsupported", "conversion_tool_unavailable",
+    "hdr_transcode_unsupported", "no_alternate_version", "source_metadata_incomplete", "source_unavailable",
+    "source_unreadable", "audio_conversion_unsupported", "video_conversion_unsupported", "dv_conversion_unsupported",
+    "transcoding_disabled", "audio_transcoding_disabled", "subtitle_conversion_unsupported", "bitrate_policy_unavailable",
+    "subtitle_burn_in_source_unsupported", "subtitle_codec_unsupported", "subtitle_track_invalid", "subtitle_track_unavailable",
+    "subtitle_unavailable_in_version", "internal_error", "session_expired", "subtitle_artifact_unavailable",
+    "capacity_unavailable", "local_transcode_disabled", "stream_limit_reached", "transcode_limit_reached",
+    "transcode_start_failed", "transcode_node_unavailable", "transcode_node_capability_unavailable", "track_unavailable",
+    "invalid_seek_position", "invalid_replan", "replacement_required", "seek_reanchor_route_changed",
+    "seek_reanchor_recipe_unavailable", "seek_reanchor_intent_mismatch", "seek_failure_recovery_intent_mismatch",
+    "policy_denied", "routing_policy_unsatisfied", "route_capacity_unavailable", "route_capability_unavailable",
+    "route_preparation_failed", "playback_session_paused_timeout",
+] as const;
 
 function trace(overrides: Partial<PlaybackAttemptTrace> = {}): PlaybackAttemptTrace {
     return {
@@ -40,6 +57,135 @@ test("a start refused with session_expired and a missing session with an observe
     const fingerprint = (incident: typeof refused) => diagnosticsReportFingerprint({ snapshot: { device: DEVICE, events: [] }, incident });
     assert.notEqual(fingerprint(refused), fingerprint(missing));
     assert.equal(playbackIncident(trace(), { kind: "session_expired" })?.code, "session_missing", "no status is invented without an answer");
+});
+
+test("a pure pause timeout stays manual, while a pause timeout after another failure remains automatic", () => {
+    for (const stage of ["progress", "avplay_play"] as const) {
+        const pure = playbackIncident(trace({
+            stage,
+            done: "playing",
+            http: 410,
+            opened: true,
+            shown: true,
+            first: { stage, code: "playback_session_paused_timeout", buffering: false },
+        }), { kind: "terminal", reason: "playback_session_paused_timeout", message: "paused too long", retryable: false });
+        assert.ok(pure !== undefined);
+        assert.equal(pure.code, "playback_session_paused_timeout");
+        assert.equal(pure.fc, "playback_session_paused_timeout");
+        assert.equal(incidentAutoEligible(pure), false);
+    }
+
+    const laterFailure = playbackIncident(trace({
+        stage: "reconnect",
+        done: "playing",
+        http: 410,
+        opened: true,
+        shown: true,
+        reconnects: 1,
+        first: { stage: "progress", code: "http_404", buffering: false },
+    }), { kind: "terminal", reason: "playback_session_paused_timeout", message: "paused too long", retryable: false });
+    assert.ok(laterFailure !== undefined);
+    assert.equal(laterFailure.code, "http_404");
+    assert.equal(laterFailure.fc, "playback_session_paused_timeout");
+    assert.equal(incidentAutoEligible(laterFailure), true);
+    assert.equal(incidentAutoEligible({ ...laterFailure, code: "playback_session_paused_timeout", fc: "http_404" }), true);
+});
+
+test("claiming a pure pause timeout leaves automatic reporting available for the next failure", () => {
+    const diagnostics = collector();
+    diagnostics.setAutoReportEnabled(true);
+    const scope = diagnostics.beginPlaybackSession();
+    const paused = diagnostics.recordPlaybackIncident(scope, trace({
+        stage: "progress",
+        done: "playing",
+        http: 410,
+        opened: true,
+        shown: true,
+        first: { stage: "progress", code: "playback_session_paused_timeout", buffering: false },
+    }), { kind: "terminal", reason: "playback_session_paused_timeout", message: "paused too long", retryable: false });
+    assert.ok(paused !== undefined);
+    assert.equal(diagnostics.claimAutoReport(paused), undefined);
+
+    const nextFailure = diagnostics.recordPlaybackIncident(scope, trace({
+        seq: 2,
+        stage: "avplay_prepare",
+        opened: true,
+        first: { stage: "avplay_prepare", code: "prepareAsync:UnknownError", buffering: false },
+        lastAvplay: "prepareAsync:UnknownError",
+    }), { kind: "playback_failed" });
+    assert.ok(nextFailure !== undefined);
+    assert.ok(diagnostics.claimAutoReport(nextFailure) !== undefined);
+});
+
+test("every fixed Server terminal reason is retained, published with a phrase, and grouped separately", () => {
+    assert.deepEqual(APP_TERMINAL_REASONS, SERVER_TERMINAL_REASONS, "a reason added to the app must also be checked against the relay");
+    const records = SERVER_TERMINAL_REASONS.map(reason => {
+        const error: PlaybackError = { kind: "terminal", reason, message: "private Server message", retryable: false };
+        const incident = playbackIncident(trace({ decision: "adaptation_unavailable" }), error);
+        assert.ok(incident !== undefined);
+        assert.equal(incident.code, reason);
+        assert.ok(PUBLISHED_CODES.includes(reason), `${reason} must be published by the relay`);
+        const phrase = codePhrase(reason);
+        assert.ok(phrase !== undefined && phrase !== reason, `${reason} needs a fixed relay phrase`);
+        const issue = formatGitHubIssue({
+            app: DEVICE.appVersion,
+            tv: DEVICE.tvModel,
+            os: "Tizen 9.0",
+            inc: { ...incident, src: "auto" },
+            groupId: `group-${reason}`,
+            groupGuard: `guard-${reason}`,
+        });
+        assert.ok(issue.title.includes(phrase), `${reason} phrase missing from title`);
+        assert.ok(issue.body.includes(`| First failure code | ${reason} |`), `${reason} missing from issue body`);
+        return { incident, issue };
+    });
+    assert.notEqual(
+        diagnosticsReportFingerprint({ snapshot: { device: DEVICE, events: [] }, incident: records[0]!.incident }),
+        diagnosticsReportFingerprint({ snapshot: { device: DEVICE, events: [] }, incident: records[1]!.incident }),
+        "different fixed reasons must produce different report groups",
+    );
+});
+
+test("an unknown or free-form terminal reason becomes terminal_error and never publishes the Server text", () => {
+    for (const reason of ["new_server_reason", "server reason SECRET_MARKER"]) {
+        const error: PlaybackError = { kind: "terminal", reason, message: "private Server message SECRET_MARKER", retryable: false };
+        const incident = playbackIncident(trace({ decision: "adaptation_unavailable" }), error);
+        assert.ok(incident !== undefined);
+        assert.equal(playbackErrorCode(error, trace({ decision: "adaptation_unavailable" })), "terminal_error");
+        assert.equal(incident.code, "terminal_error");
+        const issue = formatGitHubIssue({
+            app: DEVICE.appVersion,
+            tv: DEVICE.tvModel,
+            os: "Tizen 9.0",
+            inc: { ...incident, src: "auto" },
+            groupId: "unknown-reason",
+            groupGuard: "unknown-reason-guard",
+        });
+        const published = `${issue.title}\n${issue.body}`;
+        assert.ok(published.includes("terminal_error"), published);
+        assert.ok(!published.includes(reason), published);
+        assert.ok(!published.includes("SECRET_MARKER"), published);
+        assert.ok(!published.includes("private Server message"), published);
+    }
+});
+
+test("the relay hides a client-allowlisted reason it does not publish", () => {
+    const incident = playbackIncident(trace({ decision: "adaptation_unavailable" }), {
+        kind: "terminal", reason: "terminal_error", message: "private Server message", retryable: false,
+    });
+    assert.ok(incident !== undefined);
+    const issue = formatGitHubIssue({
+        app: DEVICE.appVersion,
+        tv: DEVICE.tvModel,
+        os: "Tizen 9.0",
+        inc: { ...incident, code: "future_server_reason", fc: "future_server_reason", src: "auto" },
+        groupId: "unlisted-reason",
+        groupGuard: "unlisted-reason-guard",
+    });
+    const published = `${issue.title}\n${issue.body}`;
+    assert.ok(published.includes("Unlisted code"), published);
+    assert.ok(!published.includes("future_server_reason"), published);
+    assert.ok(!published.includes("private Server message"), published);
 });
 
 test("an expected refusal and a retried success never file; a failure after recovery is exhausted files once", () => {

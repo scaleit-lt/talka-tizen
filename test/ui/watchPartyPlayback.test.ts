@@ -9,7 +9,7 @@ import { FakePlayback } from "../native/support/fakePlayback.ts";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
 import { fixture } from "../native/support/fakeSilo.ts";
 import { FakeWatchParty, ROOM_FILE_ID, ROOM_ID } from "../native/support/fakeWatchParty.ts";
-import { afterPaint, suiteBrowser, openTv, type Tv } from "./support/tv.ts";
+import { afterPaint, suiteBrowser, openTv, pauseTvClock, type Tv } from "./support/tv.ts";
 import { button } from "./support/watchParty.ts";
 
 const ROOT_DIR = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -354,7 +354,7 @@ test("corner capsule delays 500 ms, shows Syncing / Reconnecting, shifts status 
                 const baseView: PlaybackView = {
                     phase: "playing", title: "Movie", positionSeconds: 10, durationSeconds: 1000, buffering: false,
                     seekIntervals: { backward: 10, forward: 10 },
-                    tracks: { audio: { state: "loading" }, selectedAudioId: undefined, subtitles: [], selectedSubtitleId: undefined, subtitleMode: "off", change: { state: "idle" }, notices: [] },
+                    tracks: { audio: { state: "ready", choices: [{ id: "a", label: "English" }, { id: "b", label: "French" }] }, selectedAudioId: "a", subtitles: [], selectedSubtitleId: undefined, subtitleMode: "off", change: { state: "idle" }, notices: [] },
                 };
                 viewListener?.(baseView);
                 (window as unknown as Record<string, unknown>).harness = {
@@ -362,6 +362,7 @@ test("corner capsule delays 500 ms, shows Syncing / Reconnecting, shifts status 
                         (hub.state as { playbackSyncStatus: typeof status }).playbackSyncStatus = status;
                         for (const fn of listeners) fn();
                     },
+                    changing: () => viewListener?.({ ...baseView, tracks: { ...baseView.tracks, change: { state: "changing" } } }),
                     setBufferingPill: (shown: boolean) => {
                         viewListener?.({
                             ...baseView,
@@ -422,6 +423,14 @@ test("corner capsule delays 500 ms, shows Syncing / Reconnecting, shifts status 
         await page.evaluate(() => (window as unknown as { harness: { setStatus(s?: string): void } }).harness.setStatus("reconnecting"));
         assert.equal(await capsule.isVisible(), true);
         assert.equal(await capsule.innerText(), "Reconnecting to the party…");
+        await page.locator('[data-focus="audio"]').focus();
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+        await page.evaluate(() => (window as unknown as { harness: { changing(): void } }).harness.changing());
+        const notice = (await page.locator(".player-status").boundingBox())!;
+        const clock = (await page.locator(".player-clock").boundingBox())!;
+        assert.ok(clock.y >= notice.y + notice.height, "the clock clears both the sync capsule and track notice");
 
         await page.evaluate(() => (window as unknown as { harness: { setBufferingPill(v: boolean): void } }).harness.setBufferingPill(true));
         assert.equal(await capsule.isVisible(), false, "bufferingPill yields corner capsule immediately");
@@ -439,7 +448,7 @@ test("corner capsule delays 500 ms, shows Syncing / Reconnecting, shifts status 
     }
 });
 
-test("Back/Close opens WatchPartyRoomPanel over live player, isolates keys, shows EOF Return everyone to lobby, and auto-dismisses", async () => {
+test("Back opens WatchPartyRoomPanel over live player, isolates keys, shows EOF Return everyone to lobby, and auto-dismisses", async () => {
     const { tv, party } = await setupAppWithParty({ role: "host", withChaptersAndIntro: true });
     try {
         await openWatchPartyLobby(tv, party, "create");
@@ -485,10 +494,13 @@ test("Back/Close opens WatchPartyRoomPanel over live player, isolates keys, show
 
         await button(tv, "resume").click();
         await tv.page.locator('[data-screen="watch-party-panel"]').waitFor({ state: "detached" });
-        assert.equal(await tv.focused(), "position", "focus returns to player scrubber");
+        assert.equal(await tv.focused(), "pause", "focus returns to Play/Pause");
 
         await tv.page.evaluate(() => { window.appHarness.avplay.tick(7195000); window.appHarness.avplay.listener?.onstreamcompleted(); });
         await tv.eventually(() => tv.page.evaluate(() => window.appHarness.avplay.state === "PAUSED"), "paused at EOF");
+        await tv.remote(BACK);
+        assert.equal(await tv.focused(), "player");
+        assert.equal(await tv.page.locator('[data-screen="watch-party-panel"]').count(), 0);
         await tv.remote(BACK);
         await tv.page.locator('[data-screen="watch-party-panel"]').waitFor();
         const returnLobbyButton = button(tv, "return-lobby");
@@ -551,6 +563,64 @@ test("HUD Video pane keeps only Sleep Timer in the Playback column during a Watc
     }
 });
 
+for (const startRole of ["host", "guest"] as const) test(`losing seek permission disarms a Watch Party arrow pressed as ${startRole} and released as host`, async () => {
+    const { tv, party, advance } = await setupAppWithParty({ role: "host" });
+    try {
+        party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+        await openWatchPartyLobby(tv, party);
+        await button(tv, "choose").click();
+        await button(tv, "movie:m0004").click();
+        await button(tv, "confirm").click();
+        await button(tv, "start").click();
+        await playRoom(tv, party, 1);
+        await pauseTvClock(tv);
+        await tv.remote(BACK);
+        const press = async () => {
+            await tv.down(RIGHT);
+            await advance(200);
+        };
+        if (startRole === "host") await press();
+        for (const role of ["guest", "host"] as const) {
+            party.role = role;
+            party.snapshot();
+            await tv.eventually(async () => await tv.page.locator(".player-bar").getAttribute("aria-disabled") === String(role === "guest"), role);
+            if (role === "guest" && startRole === "guest") await press();
+        }
+        await tv.up(RIGHT);
+        await advance(350);
+        assert.deepEqual(party.sentOf("transport_request"), []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("two Right taps on the host's picture send one Watch Party seek 350 ms after the last tap", async () => {
+    const { tv, party, advance } = await setupAppWithParty({ role: "host" });
+    try {
+        party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+        await openWatchPartyLobby(tv, party);
+        await button(tv, "choose").click();
+        await button(tv, "movie:m0004").click();
+        await button(tv, "confirm").click();
+        await button(tv, "start").click();
+        await playRoom(tv, party, 1);
+        await pauseTvClock(tv);
+        await tv.remote(BACK);
+        assert.equal(await tv.focused(), "player");
+
+        const start = Number(await tv.page.locator(".player-bar").getAttribute("aria-valuenow"));
+        const seeks = () => party.sentOf("transport_request").filter(frame => frame.action === "seek");
+        await tv.remote(RIGHT);
+        await advance(100);
+        await tv.remote(RIGHT);
+        await advance(349);
+        assert.equal(seeks().length, 0);
+        await advance(1);
+        await tv.eventually(async () => seeks().length > 0, "host seek");
+        assert.deepEqual(seeks().map(frame => frame.position_seconds), [start + 30 + 30]);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
 test("enforces host_only, guest_play_pause, and host transport, scrub, skip, and chapter permissions", async () => {
     {
         const { tv, party, advance } = await setupAppWithParty({ role: "guest", policy: "host_only", withChaptersAndIntro: true });
@@ -572,8 +642,8 @@ test("enforces host_only, guest_play_pause, and host transport, scrub, skip, and
             await afterPaint(tv);
             assert.equal(await button(tv, "skip").isVisible(), false, "guest has no skip intro pill");
             assert.equal(await button(tv, "pause").getAttribute("aria-disabled"), "true");
-            assert.equal(await button(tv, "backward").getAttribute("aria-disabled"), "true");
-            assert.equal(await button(tv, "forward").getAttribute("aria-disabled"), "true");
+            assert.equal(await button(tv, "backward").count(), 0);
+            assert.equal(await button(tv, "forward").count(), 0);
             assert.equal(await button(tv, "position").getAttribute("aria-disabled"), "true");
 
             const callsBefore = await tv.page.evaluate(() => window.appHarness.avplay.calls.filter(c => c.startsWith("seekTo") || c === "pause" || c === "play").length);
@@ -582,6 +652,8 @@ test("enforces host_only, guest_play_pause, and host transport, scrub, skip, and
             await tv.remote(PLAY);
             await tv.remote(REWIND);
             await tv.remote(FAST_FORWARD);
+            await tv.remote(UP);
+            assert.equal(await tv.focused(), "position");
             await tv.remote(RIGHT);
             await tv.remote(ENTER);
             assert.equal(await tv.page.locator(".player-bar-preview").count(), 0, "guest cannot enter timeline scrub");
@@ -603,7 +675,7 @@ test("enforces host_only, guest_play_pause, and host transport, scrub, skip, and
             await tv.remote(BACK);
             assert.equal(await tv.focused(), "playback");
             await tv.eventually(async () => (await button(tv, "pause").getAttribute("aria-disabled")) === "false", "policy update enables play/pause");
-            assert.equal(await button(tv, "forward").getAttribute("aria-disabled"), "true");
+            assert.equal(await button(tv, "position").getAttribute("aria-disabled"), "true");
             await tv.remote(PLAY_PAUSE);
             await tv.eventually(async () => party.sentOf("transport_request").length === 1, "guest_play_pause sends play/pause transport_request");
             assert.equal(party.sentOf("transport_request")[0]?.action, "pause");
@@ -701,6 +773,34 @@ test("app-wide lifecycle: holds behind secondary sheets, auto-opens on closing, 
         party.push({ type: "room_closed", reason: "host_closed" });
         await tv.page.locator('[data-screen="player"]').waitFor({ state: "detached" });
         await tv.page.locator('[data-view="home"]').waitFor();
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("a progress 410 leaves the Watch Party but keeps the explanation until Back", async () => {
+    const { tv, party, playback, advance } = await setupAppWithParty({ role: "guest" });
+    try {
+        party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+        await openWatchPartyLobby(tv, party, "join");
+        Object.assign(party, { phase: "playing", playbackState: "waiting", selectedContentId: "movie:m0004", selectedFileId: ROOM_FILE_ID, selectionRevision: 1 });
+        party.snapshot();
+        await playRoom(tv, party, 1);
+        await pauseTvClock(tv);
+        const [id] = playback.sessions.keys();
+        assert.ok(id);
+        playback.endByAdmin(id);
+        await advance(10000);
+        await tv.eventually(async () => party.sockets.at(-1)?.closed === true, "room left");
+        const reports = party.sentOf("state_report").length;
+        await advance(60000);
+        assert.equal(party.sentOf("state_report").length, reports);
+        assert.equal(await tv.page.locator(".player-error-wall").isVisible(), true);
+        assert.equal(await tv.focused(), "back");
+        await tv.page.clock.resume();
+        await tv.remote(BACK);
+        await assertHubFocus(tv, "rejoin", "Rejoin Movie 0004");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();

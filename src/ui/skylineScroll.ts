@@ -219,6 +219,12 @@ export class SkylineScroll {
         for (const row of rows) this.glides.set(row, row.animate([{ transform: `translateY(${moved + offset}px)` }, { transform: "translateY(0)" }], { duration: 200, easing: EASE_OUT_CUBIC }));
     }
 
+    /** Where the layout has `element`'s top, without a glide that still holds its row elsewhere. */
+    restingTop(element: HTMLElement): number {
+        const row = element.closest<HTMLElement>(".skyline-home .home-section");
+        return element.getBoundingClientRect().top - (row === null ? 0 : this.glideOffset(row));
+    }
+
     /** Puts the rows where the layout has them: for a viewport about to be scrolled somewhere else than where its glide ends. */
     dropGlide(viewport: HTMLElement): void {
         for (const row of Array.from(viewport.children)) if (row instanceof HTMLElement) this.glides.get(row)?.cancel();
