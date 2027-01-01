@@ -101,6 +101,7 @@ export class SkylineScroll {
     private settingsStop = "";
     private readonly frames = new Map<HTMLElement, number>();
     private readonly glides = new WeakMap<HTMLElement, Animation>();
+    private glideFrom = 0;
     private readonly targets = new WeakMap<HTMLElement, { left: number; top: number }>();
     private readonly motions = new WeakMap<HTMLElement, Motion>();
     /** The focus direction of the reveal now calling `move`, when it chose its anchor by it. */
@@ -216,7 +217,29 @@ export class SkylineScroll {
         this.dropGlide(viewport);
         if (reducedMotion()) return;
         viewport.dispatchEvent(new Event(SCROLL_START_EVENT));
-        for (const row of rows) this.glides.set(row, row.animate([{ transform: `translateY(${moved + offset}px)` }, { transform: "translateY(0)" }], { duration: 200, easing: EASE_OUT_CUBIC }));
+        this.glideFrom = moved + offset;
+        this.slide(rows, 0);
+    }
+
+    private slide(rows: readonly HTMLElement[], at: number): void {
+        for (const row of rows) {
+            const animation = row.animate([{ transform: `translateY(${this.glideFrom}px)` }, { transform: "translateY(0)" }], { duration: 200, easing: EASE_OUT_CUBIC });
+            if (at > 0) animation.currentTime = at;
+            this.glides.set(row, animation);
+        }
+    }
+
+    /** How far into its time the glide under way in `viewport` is. */
+    glideTime(viewport: HTMLElement): number | undefined {
+        const first = viewport.firstElementChild;
+        const glide = first instanceof HTMLElement ? this.glides.get(first) : undefined;
+        return glide?.playState === "running" && typeof glide.currentTime === "number" ? glide.currentTime : undefined;
+    }
+
+    /** Lets the rows a repaint put in `viewport` finish the glide the former ones were in. */
+    resumeGlide(viewport: HTMLElement, at: number): void {
+        this.dropGlide(viewport);
+        this.slide(Array.from(viewport.children).filter((node): node is HTMLElement => node instanceof HTMLElement), at);
     }
 
     /** Where the layout has `element`'s top, without a glide that still holds its row elsewhere. */

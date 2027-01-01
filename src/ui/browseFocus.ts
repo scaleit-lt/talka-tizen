@@ -219,6 +219,7 @@ export class FocusHost {
         const homeCard = view.name === "home" && previous?.zone.id.startsWith("section:");
         const revealViewport = this.viewport();
         const revealing = sameVisit && (homeCard || view.name.startsWith("item:") || inbox || collection) ? this.scroll.motion(revealViewport) : undefined;
+        const gliding = homeCard ? this.scroll.glideTime(revealViewport) : undefined;
         // Hold Home's card even on the frame before a resumed scroll runs.
         const focusedTop = homeCard || (performanceMode() && revealing === undefined && view.name.startsWith("item:"))
             ? previous && this.scroll.restingTop(previous.item.element) : undefined;
@@ -283,6 +284,7 @@ export class FocusHost {
             if (focusedTop !== undefined && element !== undefined) {
                 const shift = this.scroll.restingTop(element) - focusedTop;
                 if (Math.abs(shift) >= 1) this.viewport().scrollTop += shift;
+                if (gliding !== undefined) this.scroll.resumeGlide(this.viewport(), gliding);
             }
             if ((this.container.dataset.view === "search" || this.container.dataset.view === "live:onNow" || ((inbox || collection) && revealing === undefined) || this.container.dataset.view?.startsWith("person:") || this.container.classList.contains("section-catalog") || this.container.classList.contains("library-browse") || this.container.classList.contains("requests-hub") || this.container.classList.contains("details-series-scene") || this.container.classList.contains("accounts-screen") || this.container.dataset.view === "watchParty:lobby" || element?.closest(".settings-modal-options, .audiobook-description-body, .live-choices") != null) && element !== undefined) {
                 const viewport = element.closest<HTMLElement>(".browse-panel-list, .settings-modal-options, .settings-pane, .skyline-content, .accounts-rail, .accounts-pane, .accounts-settings, .audiobook-description-body") ?? this.container;
