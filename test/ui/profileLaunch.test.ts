@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
 import { FakeDetails } from "../native/support/fakeDetails.ts";
 import { pressPin } from "./support/pin.ts";
-import { afterPaint, launchBrowser, openTv, type Tv } from "./support/tv.ts";
+import { afterPaint, jumpUntil, launchBrowser, openTv, type Tv } from "./support/tv.ts";
 
 const CAP = 0.9685;
 const capped = (points: number): string => `${Math.round(points * CAP * 10000) / 10000}px`;
@@ -72,7 +72,8 @@ test("Try again after a failed launch load still opens the only unprotected prof
         await tv.page.locator('[data-view="home"]').waitFor();
         tv.offline = true;
         await tv.page.evaluate(() => { window.appHarness.destroy(); window.appHarness.mount(); });
-        await tv.page.locator('[data-screen="profiles-error"]').waitFor({ timeout: 5000 });
+        // The launch waits for the network before it says so; then Retry is pressed before the next check behind the error.
+        await jumpUntil(tv, 1000, async () => await tv.screen() === "profiles-error", "launch gives up");
         tv.offline = false;
         await tv.page.locator('[data-focus="retry"]').click();
         await tv.page.locator('[data-view="home"], [data-screen="profiles"]').first().waitFor({ timeout: 5000 });
