@@ -24,7 +24,7 @@ function enabled(element: HTMLElement): boolean {
     return !element.matches(':disabled, [aria-disabled="true"]');
 }
 /** Scrolling panels whose position survives a repaint of their screen, keyed by data-scroll-key. */
-const SCROLL_PANELS = ".browse-panel-list[data-scroll-key], .settings-modal-options[data-scroll-key], .settings-pane[data-scroll-key], .accounts-rail[data-scroll-key], .accounts-pane[data-scroll-key], .audiobook-description-body[data-scroll-key], .catch-me-up-rows[data-scroll-key]";
+const SCROLL_PANELS = ".browse-panel-list[data-scroll-key], .settings-modal-options[data-scroll-key], .settings-pane[data-scroll-key], .accounts-rail[data-scroll-key], .accounts-pane[data-scroll-key], .audiobook-description-body[data-scroll-key], .catch-me-up-rows[data-scroll-key], .live-tv-grid[data-scroll-key]";
 
 interface VisitSnapshot {
     memory: Map<string, string>;
@@ -215,11 +215,14 @@ export class FocusHost {
         // direction because the old focused node can disappear during the repaint.
         const inbox = view.name === "notifications";
         const collection = sameVisit && this.container.classList.contains("personal-collection");
-        const revealViewport = this.viewport();
-        const revealing = sameVisit && (view.name.startsWith("item:") || inbox || collection) ? this.scroll.motion(revealViewport) : undefined;
         const previous = sameVisit ? this.locate(document.activeElement) : undefined;
-        // An instant reveal leaves no motion to resume: rows a Details repaint adds above focus must not move the focused card.
-        const focusedTop = performanceMode() && revealing === undefined && sameVisit && view.name.startsWith("item:") ? previous?.item.element.getBoundingClientRect().top : undefined;
+        const homeCard = view.name === "home" && previous?.zone.id.startsWith("section:");
+        const revealViewport = this.viewport();
+        const revealing = sameVisit && (homeCard || view.name.startsWith("item:") || inbox || collection) ? this.scroll.motion(revealViewport) : undefined;
+        const gliding = homeCard ? this.scroll.glideTime(revealViewport) : undefined;
+        // Hold Home's card even on the frame before a resumed scroll runs.
+        const focusedTop = homeCard || (performanceMode() && revealing === undefined && view.name.startsWith("item:"))
+            ? previous && this.scroll.restingTop(previous.item.element) : undefined;
         const kept = previous === undefined ? undefined : { zone: previous.zone.id, key: previous.item.key };
         const unchanged = sameVisit ? kept ?? focus ?? this.memoryTarget() : undefined;
         const previousZone = view.zones.find(zone => zone.id === previous?.zone.id);
@@ -279,10 +282,11 @@ export class FocusHost {
             }
             const element = this.locate(document.activeElement)?.item.element;
             if (focusedTop !== undefined && element !== undefined) {
-                const shift = element.getBoundingClientRect().top - focusedTop;
+                const shift = this.scroll.restingTop(element) - focusedTop;
                 if (Math.abs(shift) >= 1) this.viewport().scrollTop += shift;
+                if (gliding !== undefined) this.scroll.resumeGlide(this.viewport(), gliding);
             }
-            if ((this.container.dataset.view === "search" || this.container.dataset.view === "live:onNow" || ((inbox || collection) && revealing === undefined) || this.container.dataset.view?.startsWith("person:") || this.container.classList.contains("section-catalog") || this.container.classList.contains("library-browse") || this.container.classList.contains("requests-hub") || this.container.classList.contains("details-series-scene") || this.container.classList.contains("accounts-screen") || this.container.dataset.view === "watchParty:lobby" || element?.closest(".settings-modal-options, .audiobook-description-body") != null) && element !== undefined) {
+            if ((this.container.dataset.view === "search" || this.container.dataset.view === "live:onNow" || ((inbox || collection) && revealing === undefined) || this.container.dataset.view?.startsWith("person:") || this.container.classList.contains("section-catalog") || this.container.classList.contains("library-browse") || this.container.classList.contains("requests-hub") || this.container.classList.contains("details-series-scene") || this.container.classList.contains("accounts-screen") || this.container.dataset.view === "watchParty:lobby" || element?.closest(".settings-modal-options, .audiobook-description-body, .live-choices") != null) && element !== undefined) {
                 const viewport = element.closest<HTMLElement>(".browse-panel-list, .settings-modal-options, .settings-pane, .skyline-content, .accounts-rail, .accounts-pane, .accounts-settings, .audiobook-description-body") ?? this.container;
                 const card = element.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
                 if (card.top < bounds.top + 12 || card.bottom > bounds.bottom - 32 || !this.insideRow(element)) this.scroll.reveal(element, this.container);

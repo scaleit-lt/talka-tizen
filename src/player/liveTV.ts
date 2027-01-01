@@ -2,7 +2,7 @@ import { systemClock, type Clock } from "../api/clock.ts";
 import { ApiError } from "../api/errors.ts";
 import { liveTV } from "../api/liveTVOperations.ts";
 import { operations } from "../api/operations.ts";
-import type { LiveHevc, LiveSession } from "../contracts/v2/liveTV.ts";
+import { supportsLive, type LiveHevc, type LiveSession, type LiveStalls, type LiveTVCapabilities } from "../contracts/v2/liveTV.ts";
 import type { MessageKey } from "../i18n/translate.ts";
 import { randomHex } from "../session/deviceIdentity.ts";
 import type { NativeSession } from "../session/session.ts";
@@ -17,14 +17,17 @@ type Platform = Pick<PlayerPlatform, "clock" | "avplay" | "randomBytes" | "tizen
     /** Holds the `webapis` the panel probes read. Absent reads the page's own. */
     readonly probeScope?: unknown;
 };
+type WaitingLoad = "new" | "resume";
 type State =
     | { phase: "idle" | "ending" }
     | { phase: "starting"; message: MessageKey }
-    | { phase: "playing"; mode: "waiting" | "playing" | "buffering" | "paused" | "expired" | "interrupted"; since: number }
+    | { phase: "playing"; mode: "waiting"; load: WaitingLoad; since: number }
+    | { phase: "playing"; mode: "playing" | "buffering" | "paused" | "expired" | "interrupted"; since: number }
     | { phase: "ended" | "refused"; message: MessageKey };
 
 interface Grant {
     value: LiveSession;
+    stalls: LiveStalls;
     release: () => Promise<void>;
     since: number;
     /** Samsung's player has been given this stream. Only a new load may open it again. */
@@ -32,6 +35,8 @@ interface Grant {
     /** AVPlay's clock at its first report, 0 or the join position. It reports both before there is a picture. */
     clock?: number | undefined;
     pictured?: boolean;
+    /** This load's play time has moved, so a later wait is a resume. */
+    started?: boolean;
 }
 
 // LiveTVStreamController at silo-apple 39fedb94. A lost answer replays the attempt;
@@ -55,13 +60,18 @@ export class LivePlayer {
     private readonly abort = new AbortController();
     private readonly playerId: string;
     private grant: Grant | undefined;
+    private pendingEnds: Map<string, string> | undefined;
+    private releasing: Promise<void> = Promise.resolve();
     private cancelStep: (() => void) | undefined;
+    private retryNow: (() => void) | undefined;
+    private opening: Promise<void> | undefined;
     private cancelBeat: (() => void) | undefined;
     private sessionOperation = 0;
     private retrySince: number | undefined;
     private tries = 0;
     private playedMs = 0;
     private buffering = 0;
+    private capabilities: (() => LiveTVCapabilities | undefined) | undefined;
     private watchPicture = (): void => {};
     private format: LiveSession["format"];
     private channel!: string;
@@ -85,20 +95,32 @@ export class LivePlayer {
         return { format: this.format, playedMs: this.playedMs + current, buffering: this.buffering };
     }
 
+    // A heartbeat samples the open stall. Only leaving buffering commits it to this session.
+    private stallTotals(grant: Grant): LiveStalls {
+        const totals = grant.stalls;
+        if (this.state.phase !== "playing" || this.state.mode !== "buffering") return totals;
+        const ms = this.clock.now() - this.state.since;
+        if (ms < 250) return totals;
+        return { stall_count: Math.min(100000, totals.stall_count + 1), stalled_ms: Math.min(86400000, totals.stalled_ms + Math.round(ms)) };
+    }
+
     private set(state: State): void {
+        if (this.grant) this.grant.stalls = this.stallTotals(this.grant);
         this.playedMs = this.stats.playedMs;
         this.state = state;
         this.changed();
     }
 
-    private readonly authorityEnded = (): void => this.stop();
+    private readonly authorityEnded = (): void => { void this.stop(); };
 
     /** The viewer already tuned this channel. Only the hidden diagnostic picks a test station. */
-    start(channelId?: string, releasing?: Promise<void>): void {
+    start(channelId?: string, releasing?: Promise<void>, capabilities?: () => LiveTVCapabilities | undefined): void {
         if (this.state.phase !== "idle") return;
+        if (releasing) this.releasing = releasing;
         speedRetest.playbackStarting();
         this.session.authoritySignal.addEventListener("abort", this.authorityEnded, { once: true });
         this.set({ phase: "starting", message: "tv.player.tuning" });
+        this.capabilities = capabilities;
         void this.select(channelId, releasing).catch(error => this.finish("refused", failure(error).message));
     }
 
@@ -107,7 +129,9 @@ export class LivePlayer {
         if (!this.session.activeProfile) return this.finish("refused", "tv.unavailable.body");
         if (channelId !== undefined) this.channel = channelId;
         else {
-            if (!await this.session.call({ ...liveTV.capabilities(), ...scope })) {
+            const capabilities = await this.session.call({ ...liveTV.capabilityDetails(), ...scope });
+            this.capabilities = () => capabilities;
+            if (!supportsLive(capabilities)) {
                 return this.finish("refused", "tv.unavailable.body");
             }
             const seen = new Set<string>();
@@ -134,7 +158,11 @@ export class LivePlayer {
     private async readHevc(scope: { profileScoped: boolean; signal: AbortSignal }): Promise<LiveHevc | undefined> {
         if (!playsLiveHevc(this.platform.tizenVersion)) return undefined;
         try {
-            if (!(await this.session.call({ ...liveTV.capabilityDetails(), ...scope })).liveHevc) return undefined;
+            if (!this.capabilities) {
+                const details = await this.session.call({ ...liveTV.capabilityDetails(), ...scope });
+                this.capabilities = () => details;
+            }
+            if (!this.capabilities()?.liveHevc) return undefined;
             const probeScope = this.platform.probeScope;
             const hdr = probeHdrPanel(probeScope).hdr10
                 && (this.startupSettings?.fresh()?.hdrEnabled ?? await readHdrEnabled(spec => this.session.call({ ...spec, ...scope })));
@@ -145,13 +173,19 @@ export class LivePlayer {
     private open(attempt = randomHex(this.platform.randomBytes, 16)): void {
         if (this.abort.signal.aborted) return;
         const spec = liveTV.start(this.channel, this.installation, this.playerId, attempt, this.hevc);
-        void this.session.acquire({ ...spec, profileScoped: true, signal: this.abort.signal },
+        // A lost start replays the same attempt. Keep its events until we learn the session ID.
+        this.pendingEnds ??= new Map();
+        this.opening = this.session.acquire({ ...spec, profileScoped: true, signal: this.abort.signal },
             value => value.state === "ended" ? undefined : liveTV.stop(value.id)).then(grant => {
-            if (this.abort.signal.aborted) { void grant.release().catch(() => {}); return; }
-            this.grant = { ...grant, since: this.clock.now() };
-            this.follow(this.grant, grant.value);
+            if (this.abort.signal.aborted) return grant.release().catch(() => {});
+            const reason = this.pendingEnds?.get(grant.value.id);
+            this.pendingEnds = undefined;
+            this.grant = { ...grant, since: this.clock.now(), stalls: { stall_count: 0, stalled_ms: 0 } };
+            if (reason && grant.value.state !== "ended") this.sessionEnded(grant.value.id, reason);
+            else this.follow(this.grant, grant.value);
         }, error => {
             const trouble = failure(error);
+            if (trouble.retry !== "network") this.pendingEnds = undefined;
             if (this.hevc && refusesDeclaration(error)) {
                 // A Server of a cluster can be older than the one that offered HEVC.
                 this.hevc = undefined;
@@ -164,7 +198,12 @@ export class LivePlayer {
     /** One step waits at a time. Two answers can arrive together, and each may ask for the next one. */
     private step(run: () => void, ms: number): void {
         this.cancelStep?.();
+        this.retryNow = undefined;
         this.cancelStep = this.clock.schedule(run, ms);
+    }
+
+    recover(): void {
+        this.retryNow?.();
     }
 
     private retry(trouble: LiveTrouble, next: () => void): void {
@@ -175,11 +214,16 @@ export class LivePlayer {
         if (!trouble.retry || left <= 0) return this.finish("refused", trouble.message);
         const delays = trouble.retry === "source" && this.playedMs === 0 ? SOURCE_DELAYS : NETWORK_DELAYS;
         const delay = 1000 * Math.max(trouble.wait ?? 0, delays[Math.min(this.tries++, delays.length - 1)]!);
-        this.set({ phase: "starting", message: trouble.message });
-        this.step(() => {
+        const run = () => {
+            this.cancelStep?.();
+            this.retryNow = undefined;
             if (this.clock.now() - now >= left) this.finish("refused", trouble.message);
             else next();
-        }, Math.min(delay, left));
+        };
+        this.step(run, Math.min(delay, left));
+        this.retryNow = run;
+        // Publishing this wait may switch back to the last station and cancel it.
+        this.set({ phase: "starting", message: trouble.message });
     }
 
     private isCurrent(grant: Grant, operation: number): boolean {
@@ -209,8 +253,8 @@ export class LivePlayer {
         if (heartbeat || grant.loaded || this.state.phase === "playing") return this.scheduleBeat(grant);
         if (value.state !== "ready") {
             if (this.clock.now() - grant.since > 50000) {
-                void this.drop();
-                return this.retry(endReason("ingest_ended"), () => this.open());
+                this.releasing = this.drop();
+                return this.retry(endReason("ingest_ended"), () => { void this.releasing.then(() => this.open()); });
             }
             this.step(() => this.read(grant), 1000);
             return;
@@ -234,7 +278,8 @@ export class LivePlayer {
         this.hevc = undefined;
         this.set({ phase: "starting", message: "tv.player.tuning" });
         // The Account may allow one stream, so the old session goes first.
-        void this.drop().then(() => this.open());
+        this.releasing = this.drop();
+        void this.releasing.then(() => this.open());
         return true;
     }
 
@@ -258,7 +303,7 @@ export class LivePlayer {
             if (!paused && this.withoutHevc(grant)) return;
             // Retain the session, but fence every callback from this AVPlay load.
             void this.drop(false);
-            const next = { ...grant, since: this.clock.now(), loaded: false, clock: undefined };
+            const next = { ...grant, since: this.clock.now(), loaded: false, clock: undefined, started: false };
             this.grant = next;
             if (paused) {
                 this.scheduleBeat(next);
@@ -282,8 +327,7 @@ export class LivePlayer {
             onbufferingprogress: () => {},
             onbufferingcomplete: () => {
                 if (this.grant === grant && this.state.phase === "playing" && this.state.mode === "buffering") {
-                    if (this.unprovenHevc(grant)) this.watchPicture();
-                    else this.cancelStep?.();
+                    this.cancelStep?.();
                     this.set({ phase: "playing", mode: "playing", since: this.clock.now() });
                 }
             },
@@ -291,8 +335,11 @@ export class LivePlayer {
                 if (this.grant !== grant || this.state.phase !== "playing") return;
                 grant.clock ??= ms;
                 grant.pictured ||= ms !== grant.clock;
+                // The first report can be the join position, which AVPlay sends before there is a picture.
+                if (!(ms > 0) || ms === grant.clock) return;
+                grant.started = true;
                 if (this.state.mode === "waiting") this.set({ phase: "playing", mode: "playing", since: this.clock.now() });
-                if (this.state.mode !== "playing" || this.unprovenHevc(grant)) return;
+                if (this.state.mode !== "playing") return;
                 this.cancelStep?.();
                 this.cancelStep = undefined;
                 if (this.clock.now() - this.state.since >= 30000) { this.tries = 0; this.retrySince = undefined; }
@@ -307,7 +354,7 @@ export class LivePlayer {
             if (this.grant !== grant) return;
             try { av.play(); } catch { return failed(); }
             if (this.grant !== grant) return;
-            this.set({ phase: "playing", mode: "waiting", since: this.clock.now() });
+            this.set({ phase: "playing", mode: "waiting", load: "new", since: this.clock.now() });
         }, failed);
     }
 
@@ -329,7 +376,9 @@ export class LivePlayer {
         } catch { return this.finish("refused", "player.error.couldNotStart"); }
         // Playback progress, not Play, proves that the picture is back.
         if (!paused) this.watchPicture();
-        this.set({ phase: "playing", mode: paused ? "paused" : "waiting", since: this.clock.now() });
+        this.set(paused
+            ? { phase: "playing", mode: "paused", since: this.clock.now() }
+            : { phase: "playing", mode: "waiting", load: this.grant.started ? "resume" : "new", since: this.clock.now() });
         this.beat(this.grant);
     }
 
@@ -342,7 +391,9 @@ export class LivePlayer {
         this.cancelBeat?.();
         const operation = ++this.sessionOperation;
         const paused = this.state.phase === "playing" && (this.state.mode === "paused" || this.state.mode === "interrupted");
-        void this.session.call({ ...liveTV.heartbeat(grant.value.id, paused), profileScoped: true, signal: this.abort.signal }).then(value => {
+        const details = this.capabilities?.();
+        const stalls = details?.liveStallReports && supportsLive(details) ? this.stallTotals(grant) : undefined;
+        void this.session.call({ ...liveTV.heartbeat(grant.value.id, paused, stalls), profileScoped: true, signal: this.abort.signal }).then(value => {
             if (this.isCurrent(grant, operation)) this.follow(grant, value, true);
         }, error => {
             if (!this.isCurrent(grant, operation)) return;
@@ -352,6 +403,12 @@ export class LivePlayer {
             // One unanswered heartbeat need not interrupt the picture.
             this.scheduleBeat(grant);
         });
+    }
+
+    sessionEnded(id: string, reason: string): void {
+        const grant = this.grant;
+        if (grant?.value.id === id) this.follow(grant, { ...grant.value, state: "ended", endReason: reason });
+        else if (this.pendingEnds && !this.pendingEnds.has(id)) this.pendingEnds.set(id, reason);
     }
 
     private ended(grant: Grant, trouble: LiveTrouble): void {
@@ -375,19 +432,31 @@ export class LivePlayer {
         this.grant = undefined;
         this.cancelBeat?.();
         this.cancelStep?.();
+        this.retryNow = undefined;
         if (!grant) return;
         this.transport.close();
         if (release) await grant.release().catch(() => {});
     }
 
-    stop(): void { this.finish("ended", "tv.live.ended.stopped"); }
+    /** The next channel waits for this session, including a late grant, to be released. */
+    stop(): Promise<void> {
+        this.finish("ended", "tv.live.ended.stopped");
+        return this.releasing;
+    }
+
+    /** A late live START still owns its slot until the orphan has been released. */
+    async released(): Promise<void> {
+        await this.opening;
+        await this.releasing;
+    }
 
     private finish(phase: "ended" | "refused", message: MessageKey): void {
         if (this.abort.signal.aborted) return;
         this.abort.abort();
+        this.pendingEnds = undefined;
         this.session.authoritySignal.removeEventListener("abort", this.authorityEnded);
         this.set({ phase: "ending" });
-        void this.drop();
+        this.releasing = Promise.all([this.releasing, this.opening, this.drop()]).then(() => {});
         this.set({ phase, message });
     }
 }

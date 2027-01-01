@@ -6,6 +6,251 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [1.40.0] - 2027-01-01
+
+### Features
+
+- **Playback**: Share controls for films and channels (#1416 part 3) ([#1469](https://github.com/threadalus/Auger-Tizen/pull/1469), [`513fb1a6`](https://github.com/threadalus/Auger-Tizen/commit/513fb1a6))
+
+## [1.39.0] - 2027-01-01
+
+### Features
+
+- **Playback**: Skip with Left and Right over the picture ([#1463](https://github.com/threadalus/Auger-Tizen/pull/1463), [`c3b53e8f`](https://github.com/threadalus/Auger-Tizen/commit/c3b53e8f))
+
+## [1.38.0] - 2027-01-01
+
+### Features
+
+- **Settings**: Let this TV choose the live channel buffer ([#1477](https://github.com/threadalus/Auger-Tizen/pull/1477), [`ff47edbf`](https://github.com/threadalus/Auger-Tizen/commit/ff47edbf))
+
+## [1.37.0] - 2027-01-01
+
+### Features
+
+- **Live TV**: Remember the last channel and report stalls ([#1462](https://github.com/threadalus/Auger-Tizen/pull/1462), [`0a997088`](https://github.com/threadalus/Auger-Tizen/commit/0a997088))
+
+## [1.36.1] - 2027-01-01
+
+### Fixes
+
+- **Live**: Keep your place while loading channels and searching the Guide ([#1468](https://github.com/threadalus/Auger-Tizen/pull/1468), [`f03e9e42`](https://github.com/threadalus/Auger-Tizen/commit/f03e9e42))
+
+## [1.36.0] - 2027-01-01
+
+### Features
+
+- **Profiles**: Type a Profile PIN with the remote's number buttons ([#1475](https://github.com/threadalus/Auger-Tizen/pull/1475), [`7863c6f5`](https://github.com/threadalus/Auger-Tizen/commit/7863c6f5))
+
+## [1.35.2] - 2027-01-01
+
+### Fixes
+
+- **Live**: Act on TV changes without losing the viewer’s place ([#1464](https://github.com/threadalus/Auger-Tizen/pull/1464), [`b80ddaf4`](https://github.com/threadalus/Auger-Tizen/commit/b80ddaf4))
+
+### Tests
+
+- **Profiles**: Wait for the title list to refresh before the next removal ([#1476](https://github.com/threadalus/Auger-Tizen/pull/1476), [`826f1b81`](https://github.com/threadalus/Auger-Tizen/commit/826f1b81))
+
+## [1.35.1] - 2027-01-01
+
+### Fixes
+
+- **Live**: Explain channel failures and rejoin interrupted programmes ([#1461](https://github.com/threadalus/Auger-Tizen/pull/1461), [`675a27f5`](https://github.com/threadalus/Auger-Tizen/commit/675a27f5))
+
+## [1.35.0] - 2027-01-01
+
+### Features
+
+- **Subtitles**: Use a second language when full subtitles are missing ([#1465](https://github.com/threadalus/Auger-Tizen/pull/1465), [`12531583`](https://github.com/threadalus/Auger-Tizen/commit/12531583))
+
+### Tests
+
+- **Details**: Wait for the screen in two flaky Details tests ([#1473](https://github.com/threadalus/Auger-Tizen/pull/1473), [`0eeac80a`](https://github.com/threadalus/Auger-Tizen/commit/0eeac80a))
+
+## [1.34.0] - 2027-01-01
+
+### Features
+
+- **Livetv**: Filter Guide and On Now by programme type ([#1460](https://github.com/threadalus/Auger-Tizen/pull/1460), [`0895489f`](https://github.com/threadalus/Auger-Tizen/commit/0895489f))
+
+## [1.33.0] - 2027-01-01
+
+### Features
+
+- **Profiles**: List and remove allowed titles in Edit Profile ([#1458](https://github.com/threadalus/Auger-Tizen/pull/1458), [`083eca94`](https://github.com/threadalus/Auger-Tizen/commit/083eca94))
+
+## [1.32.2] - 2027-01-01
+
+### Fixes
+
+- **Watch Party**: Confirm departures and keep artwork visible while loading ([#1457](https://github.com/threadalus/Auger-Tizen/pull/1457), [`2207e6d3`](https://github.com/threadalus/Auger-Tizen/commit/2207e6d3))
+
+## [1.32.1] - 2027-01-01
+
+### Fixes
+
+- **Details**: Open episode menus from known flags ([#1453](https://github.com/threadalus/Auger-Tizen/pull/1453), [`02f66c2f`](https://github.com/threadalus/Auger-Tizen/commit/02f66c2f))
+
+## [1.32.0] - 2027-01-01
+
+### Features
+
+- **Subtitles**: Place WebVTT and ASS signs on the picture ([#1455](https://github.com/threadalus/Auger-Tizen/pull/1455), [`c1e23280`](https://github.com/threadalus/Auger-Tizen/commit/c1e23280))
+
+## [1.31.0] - 2027-01-01
+
+### Features
+
+- **Settings**: Ask for a subtitle language before Always on ([#1456](https://github.com/threadalus/Auger-Tizen/pull/1456), [`0808c750`](https://github.com/threadalus/Auger-Tizen/commit/0808c750))
+
+## [1.30.3] - 2027-01-01
+
+### Fixes
+
+- **Home**: Keep your place, edits and display settings after reconnecting ([#1451](https://github.com/threadalus/Auger-Tizen/pull/1451), [`2172048d`](https://github.com/threadalus/Auger-Tizen/commit/2172048d))
+
+## [1.30.2] - 2027-01-01
+
+### Fixes
+
+- **Playback**: Explain why Silo ended playback ([#1454](https://github.com/threadalus/Auger-Tizen/pull/1454), [`645a6c03`](https://github.com/threadalus/Auger-Tizen/commit/645a6c03))
+
+## [1.30.1] - 2027-01-01
+
+### Fixes
+
+- **Collections**: Check for changes on return and keep scrolling ([#1452](https://github.com/threadalus/Auger-Tizen/pull/1452), [`159f999b`](https://github.com/threadalus/Auger-Tizen/commit/159f999b))
+
+## [1.30.0] - 2027-01-01
+
+### Features
+
+- **Livetv**: Reset Guide and On Now and tune with Play/Pause ([#1447](https://github.com/threadalus/Auger-Tizen/pull/1447), [`adc73157`](https://github.com/threadalus/Auger-Tizen/commit/adc73157))
+
+## [1.29.3] - 2027-01-01
+
+### Fixes
+
+- **TV**: Correct empty lists, picker sizing and clock handling ([#1449](https://github.com/threadalus/Auger-Tizen/pull/1449), [`9e7d5a19`](https://github.com/threadalus/Auger-Tizen/commit/9e7d5a19))
+- **Playback**: Replace a missing session once before the first picture ([#1445](https://github.com/threadalus/Auger-Tizen/pull/1445), [`06094ea5`](https://github.com/threadalus/Auger-Tizen/commit/06094ea5))
+- **Subtitles**: Skip dialogue when no language is set ([#1450](https://github.com/threadalus/Auger-Tizen/pull/1450), [`513278c9`](https://github.com/threadalus/Auger-Tizen/commit/513278c9))
+
+## [1.29.2] - 2027-01-01
+
+### Fixes
+
+- **Home**: Show the full wide card outline and green watched check ([#1448](https://github.com/threadalus/Auger-Tizen/pull/1448), [`91d97021`](https://github.com/threadalus/Auger-Tizen/commit/91d97021))
+
+## [1.29.1] - 2027-01-01
+
+### Fixes
+
+- **Profiles**: Keep your place after a cancelled limit press ([#1446](https://github.com/threadalus/Auger-Tizen/pull/1446), [`e9ca717b`](https://github.com/threadalus/Auger-Tizen/commit/e9ca717b))
+
+## [1.29.0] - 2027-01-01
+
+### Features
+
+- **Playback**: Use Apple TV's Up, Down, Select and Play/Pause keys ([#1444](https://github.com/threadalus/Auger-Tizen/pull/1444), [`c0203a43`](https://github.com/threadalus/Auger-Tizen/commit/c0203a43))
+
+## [1.28.2] - 2027-01-01
+
+### Fixes
+
+- **Diagnostics**: Skip automatic pause-timeout reports ([#1413](https://github.com/threadalus/Auger-Tizen/pull/1413), [`bbd5ce53`](https://github.com/threadalus/Auger-Tizen/commit/bbd5ce53))
+
+### Refactors & Maintenance
+
+- **Contracts**: Sync silo-server contracts to 6df18e8a37 ([#1414](https://github.com/threadalus/Auger-Tizen/pull/1414), [`c5090d0e`](https://github.com/threadalus/Auger-Tizen/commit/c5090d0e))
+
+## [1.28.1] - 2027-01-01
+
+### Fixes
+
+- **Profiles**: Match the Profile form to Apple TV on screen ([#1426](https://github.com/threadalus/Auger-Tizen/pull/1426), [`b0be2ddb`](https://github.com/threadalus/Auger-Tizen/commit/b0be2ddb))
+
+## [1.28.0] - 2027-01-01
+
+### Features
+
+- **Updates**: Check for a new version from Settings ([#1424](https://github.com/threadalus/Auger-Tizen/pull/1424), [`e055e7eb`](https://github.com/threadalus/Auger-Tizen/commit/e055e7eb))
+
+## [1.27.2] - 2027-01-01
+
+### Fixes
+
+- **Profiles**: Match Apple TV's new Profile form ([#1410](https://github.com/threadalus/Auger-Tizen/pull/1410), [`894b29f8`](https://github.com/threadalus/Auger-Tizen/commit/894b29f8))
+
+### CI
+
+- **Releases**: Issue the signing certificate with openssl ([#1422](https://github.com/threadalus/Auger-Tizen/pull/1422), [`3c6d5242`](https://github.com/threadalus/Auger-Tizen/commit/3c6d5242))
+
+## [1.27.1] - 2026-12-31
+
+### Fixes
+
+- **Profiles**: Restrict new Child libraries by default ([#1409](https://github.com/threadalus/Auger-Tizen/pull/1409), [`534a2417`](https://github.com/threadalus/Auger-Tizen/commit/534a2417))
+
+## [1.27.0] - 2026-12-31
+
+### Features
+
+- **Remote**: Show the TV in Silo's device list ([#1402](https://github.com/threadalus/Auger-Tizen/pull/1402), [`4e12e1b2`](https://github.com/threadalus/Auger-Tizen/commit/4e12e1b2))
+
+### Fixes
+
+- **Live TV**: Keep tuning card until picture moves ([#1383](https://github.com/threadalus/Auger-Tizen/pull/1383), [`a5d6793f`](https://github.com/threadalus/Auger-Tizen/commit/a5d6793f))
+- **Playback**: Keep series names clear of Arabic intro buttons ([#1399](https://github.com/threadalus/Auger-Tizen/pull/1399), [`74602a7a`](https://github.com/threadalus/Auger-Tizen/commit/74602a7a))
+- **Playback**: Focus Keep Watching when a stream stops early ([#1400](https://github.com/threadalus/Auger-Tizen/pull/1400), [`0e10b267`](https://github.com/threadalus/Auger-Tizen/commit/0e10b267))
+- **Interface**: Match Profile form parity ([#1401](https://github.com/threadalus/Auger-Tizen/pull/1401), [`3a5bc73e`](https://github.com/threadalus/Auger-Tizen/commit/3a5bc73e))
+- **Diagnostics**: Preserve allowlisted refusal reasons ([#1403](https://github.com/threadalus/Auger-Tizen/pull/1403), [`5281a76e`](https://github.com/threadalus/Auger-Tizen/commit/5281a76e))
+- **Interface**: Inset the progress bar on every card ([#1406](https://github.com/threadalus/Auger-Tizen/pull/1406), [`da4dc644`](https://github.com/threadalus/Auger-Tizen/commit/da4dc644))
+
+## [1.26.3] - 2026-12-31
+
+### Fixes
+
+- **Playback**: Preserve automatic retests across edge cases ([#1384](https://github.com/threadalus/Auger-Tizen/pull/1384), [`fee13102`](https://github.com/threadalus/Auger-Tizen/commit/fee13102))
+
+### Refactors & Maintenance
+
+- **Contracts**: Sync silo-server contracts to 51e73a177a ([#1391](https://github.com/threadalus/Auger-Tizen/pull/1391), [`86210c07`](https://github.com/threadalus/Auger-Tizen/commit/86210c07))
+
+## [1.26.2] - 2026-12-31
+
+### Fixes
+
+- **Interface**: Wait for description translation response body ([#1379](https://github.com/threadalus/Auger-Tizen/pull/1379), [`02f29821`](https://github.com/threadalus/Auger-Tizen/commit/02f29821))
+
+## [1.26.1] - 2026-12-31
+
+### Fixes
+
+- **Updates**: Match the update and exit popups to Auger's other dialogs ([#1397](https://github.com/threadalus/Auger-Tizen/pull/1397), [`ba154f00`](https://github.com/threadalus/Auger-Tizen/commit/ba154f00))
+
+## [1.26.0] - 2026-12-31
+
+### Features
+
+- **Updates**: Update Auger from inside the app on Tizen 5.0 to 7.0 ([#1395](https://github.com/threadalus/Auger-Tizen/pull/1395), [`b8bac412`](https://github.com/threadalus/Auger-Tizen/commit/b8bac412))
+
+## [1.25.0] - 2026-12-31
+
+### Features
+
+- **Updates**: Update Auger from inside the app ([#1393](https://github.com/threadalus/Auger-Tizen/pull/1393), [`56b406fd`](https://github.com/threadalus/Auger-Tizen/commit/56b406fd))
+
+## [1.24.0] - 2026-12-30
+
+### Features
+
+- **Updates**: Show when a new Auger version is available ([#1389](https://github.com/threadalus/Auger-Tizen/pull/1389), [`7e1252ec`](https://github.com/threadalus/Auger-Tizen/commit/7e1252ec))
+
+### Documentation
+
+- Point the Apps2Samsung catalog links at the renamed listing ([#1387](https://github.com/threadalus/Auger-Tizen/pull/1387), [`0db85dde`](https://github.com/threadalus/Auger-Tizen/commit/0db85dde))
+
 ## [1.23.0] - 2026-12-30
 
 ### Features

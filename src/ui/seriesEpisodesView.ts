@@ -3,6 +3,7 @@ import { gapRunAired, upcomingCountdown, type GapCard } from "./episodeGaps.ts";
 import type { Episode, Season } from "../contracts/v2/catalog.ts";
 import type { FocusItem, Zone } from "./browseFocus.ts";
 import { actionButton, artwork, mediaItem, thumbnailProgress, type ViewContext, zoneNode } from "./browseViews.ts";
+import { wideWatchedCheck } from "./cardOverlays.ts";
 import { blurEpisodeStill, hidesEpisodeListStill } from "./episodeSpoilers.ts";
 import { el } from "./screen.ts";
 import type { SeriesEpisodes } from "./seriesEpisodes.ts";
@@ -34,7 +35,7 @@ function seasonButton(entry: SeasonPickerEntry, state: SeriesEpisodes, context: 
         item = actionButton(key, title, () => state.select(season.seasonNumber));
         item.element.addEventListener("focus", () => state.focusSeason(season.seasonNumber));
         item.element.addEventListener("blur", () => state.blurSeason());
-        if (entry.kind === "library") return mediaItem(item, { id: season.id, title, type: "season", seasonPill: true }, context);
+        if (entry.kind === "library") return mediaItem(item, { id: season.id, title, type: "season", played: entry.season.userData?.played, seasonPill: true }, context);
         const upcoming = entry.season.state === "upcoming";
         const date = upcoming ? episodeAirDate(entry.season.firstAirDate) : undefined;
         if (date) item.element.append(el("span", "details-season-date", date));
@@ -248,7 +249,11 @@ function episodeCard(episode: Episode, context: ViewContext, labels: string | un
     if (position !== undefined && duration !== undefined && duration > 0 && position > 0 && position < duration) {
         element.firstElementChild?.appendChild(thumbnailProgress(position / duration));
     }
-    if (episode.played) { const badge = el("span", "browse-watched"); badge.setAttribute("aria-label", translate("detail.watched")); element.firstElementChild?.appendChild(badge); }
+    if (episode.played) {
+        const badge = wideWatchedCheck(context.posterScale?.() ?? 1);
+        badge.setAttribute("aria-label", translate("detail.watched"));
+        art.appendChild(badge);
+    }
     // Anchoring on mouse-down moves the button away before mouse-up can click it.
     element.addEventListener("mousedown", event => event.preventDefault());
     element.addEventListener("click", () => {

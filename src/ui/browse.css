@@ -88,7 +88,8 @@ html[data-performance-mode] .browse.settings, html[data-performance-mode] .brows
 }
 .settings-pane .browse-button, .settings-info-row { flex-shrink: 0; display: flex; align-items: center; gap: 14px; overflow-wrap: anywhere; }
 .settings .settings-pane .browse-button[data-pressed] { transform: scale(.985); }
-.settings .settings-controls .browse-button:focus { background: #f4f4f7; color: #060608; border-color: transparent; box-shadow: 0 9px 22px rgba(0,0,0,.55); }
+.settings .settings-controls .browse-button:focus,
+.profile-editor .settings-controls .browse-button:focus { background: #f4f4f7; color: #060608; border-color: transparent; box-shadow: 0 9px 22px rgba(0,0,0,.55); }
 .settings-row-title { font: inherit; }
 .settings-row-value { margin-inline-start: auto; font-size: calc(23px * var(--silo-sf-cap-scale)); font-weight: 400; opacity: .68; text-align: end; }
 .settings-info-row { background: rgba(255,255,255,.03); box-shadow: inset 0 0 0 1px rgba(255,255,255,.065); gap: 16px; }
@@ -98,6 +99,7 @@ html[data-performance-mode] .browse.settings, html[data-performance-mode] .brows
 .settings-pane .settings-destructive { color: #ff453a; }
 .settings .settings-controls .settings-destructive:focus { color: #d22f3f; }
 .settings-value { margin: 0; padding: 4px 24px 0; color: var(--silo-secondary); font-size: calc(22px * var(--silo-sf-cap-scale)); font-weight: 400; line-height: 1.25; overflow-wrap: anywhere; }
+.settings-subtitle-note { line-height: 28px; }
 .settings-pane > .browse-text { margin: 0; }
 .settings-pane .settings-empty { font-size: calc(22px * var(--silo-sf-cap-scale)); font-weight: 400; }
 .settings-pane > .settings-controls:empty { display: none; }
@@ -468,8 +470,8 @@ html[data-performance-mode] .browse.settings, html[data-performance-mode] .brows
 }
 
 /* TVSettingsWarningFooter is .siloError; the rest of the app uses the ink. */
-.settings .confirm-dialog[aria-labelledby^="settings-reset-"] button { height: auto; min-height: 66px; white-space: normal; overflow-wrap: anywhere; }
-.settings .confirm-dialog[aria-labelledby^="settings-reset-"] button.skyline-destructive:not(:focus) { color: #ff453a; }
+.settings .confirm-dialog:is([aria-labelledby^="settings-reset-"], [aria-labelledby="settings-leave-watch-party-title"]) button { height: auto; min-height: 66px; white-space: normal; overflow-wrap: anywhere; }
+.settings .confirm-dialog:is([aria-labelledby^="settings-reset-"], [aria-labelledby="settings-leave-watch-party-title"]) button.skyline-destructive:not(:focus) { color: #ff453a; }
 .settings .confirm-dialog .skyline-confirm-message.signin-error { color: #ff6961; }
 .browse-error.settings-warning {
     color: var(--silo-error);
@@ -1131,10 +1133,11 @@ svg.library-empty-icon { width: auto; }
 :root[dir="rtl"] .skyline-scope { float: left; }
 .browse-row .browse-card.skyline-continue { width: 376px; }
 .browse-row .skyline-continue .browse-art { width: 372px; height: 209px; }
-/* Shared thumbnail progress. Home insets only the wide Continue Watching track. */
-.skyline-progress { position: absolute; bottom: 0; left: 0; right: 0; height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); }
-.skyline-progress-fill { display: block; height: 100%; border-radius: 2px; background: #ededed; }
-[data-view="home"] .home-continue-watching .skyline-continue .skyline-progress { bottom: 8px; height: 4px; }
+/* ProgressBar.swift at silo-apple c4ade203: one inset bar for every card. */
+.skyline-progress { position: absolute; bottom: 8px; left: 10px; right: 10px; height: 4px; border-radius: 999px; background: rgba(0,0,0,.55); box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.45); }
+.skyline-progress-fill { display: block; height: 100%; border-radius: 999px; background: #ededed; box-sizing: border-box; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.4); }
+/* belowCornerLabel: clears the film count. */
+.box-set-card .skyline-progress { bottom: 4px; }
 .skyline-route-outgoing { position: fixed; top: 0; left: 0; pointer-events: none; z-index: 3; animation: skyline-leave var(--silo-page) ease-out forwards; }
 .skyline-content-enter { animation: skyline-appear var(--silo-page) ease-out both; }
 .skyline-content-drift { animation: skyline-content-rise var(--silo-page) ease-out both; }
@@ -1252,16 +1255,16 @@ svg.library-empty-icon { width: auto; }
 .library-media-shelf .browse-card-title { font-weight: 500; color: rgba(237,237,237,.45); }
 .library-media-shelf .browse-card-subtitle { font-weight: 400; color: rgba(237,237,237,.32); }
 .library-media-shelf .browse-card-title, .library-media-shelf .browse-card-subtitle { transition: transform var(--silo-fast) ease-out; }
-/* Watched tick on every card (Apple MediaCard/EpisodeThumbCard): 40px #EDEDED disc, check drawn in CSS. */
-.browse-watched { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%; background: #ededed; box-shadow: 0 0 4px rgba(0,0,0,.3); }
-.browse-watched::after { content: ""; position: absolute; left: 14px; top: 8px; width: 9px; height: 18px; border: solid #000; border-width: 0 4px 4px 0; transform: rotate(45deg); }
-.skyline-continue .browse-watched { top: 14px; right: 14px; }
+/* The Watch Party picker keeps its own watched check. */
+.watch-party-episode .browse-watched { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%; background: #ededed; box-shadow: 0 0 4px rgba(0,0,0,.3); }
+.watch-party-episode .browse-watched::after { content: ""; position: absolute; left: 14px; top: 8px; width: 9px; height: 18px; border: solid #000; border-width: 0 4px 4px 0; transform: rotate(45deg); }
 /* Poster badges (Apple CardOverlays); per-preset sizes and colours are set inline from the badge document. */
 /* Positions are on the artwork, which does not mirror. */
 /* CardWatchStatus.swift:31-59: a disc or capsule with a 1pt inner ring and an unscaled shadow (SwiftUI radius 1.5 is a 3px CSS blur). */
 .card-watch-status { position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 999px; background: rgba(0,0,0,.65); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); filter: drop-shadow(0 1px 3px rgba(0,0,0,.15)); color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; pointer-events: none; }
 .card-watch-status-played { box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
 .card-watch-status svg { display: block; flex: none; fill: none; stroke: #fff; stroke-width: 3.25px; stroke-linecap: round; stroke-linejoin: round; }
+.card-watch-status.browse-watched svg { stroke: #000; }
 .card-overlays { position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; direction: ltr; }
 .card-overlay-stack { position: absolute; display: flex; flex-direction: column; gap: var(--card-overlay-gap); }
 /* A side rail is centred on its edge. */
@@ -1363,6 +1366,18 @@ html[data-performance-mode] .skyline-route-outgoing { display: none; }
 /* Fork: only the lift is animated. The ring, shadow and caption glow switch with focus: fading them repainted both cards on every frame. */
 :is(.browse, .player-next-deck) .browse-card .browse-art { transition: transform var(--silo-fast) ease-out; outline: 4px solid transparent; outline-offset: -2px; }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) .browse-art { outline-color: rgba(255,255,255,.7); }
+/* Positioned images cover the inner half of a CSS outline. Clip the still inside the frame
+   and paint TVCardFocusStyle.swift:202-213 above it, centred on the 12px corner. */
+.browse .browse-card .browse-art.home-still-frame { overflow: visible; outline-style: none; }
+.home-still-image { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
+.browse .browse-card:is(:focus, [aria-current="true"]):not(.card-menu-lifted) .home-still-frame::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border: 4px solid rgba(255,255,255,.7);
+    border-radius: 14px;
+    pointer-events: none;
+}
 /* Only the focused art gets its own layer; a layer on every card (150 on Home) cost a layer-tree update on each move. */
 :is(.browse, .player-next-deck) .browse-card:focus .browse-art { will-change: transform; }
 /* A resting transform lets focus change only its value, which needs no layout. */
@@ -1477,9 +1492,12 @@ html[data-performance-mode] .skyline-title { text-shadow: none; }
 .details-alert-dim { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.45); }
 .browse .signin-alert .signin-actions .browse-button { flex: 1; min-height: 66px; height: auto; margin: 0; padding: 12px 32px; border: 2px solid transparent; border-radius: 40px; background: var(--silo-selected); color: #ededed; font-size: calc(30px * var(--silo-sf-cap-scale)); line-height: 36px; font-weight: 600; text-align: center; box-shadow: none; }
 .browse .signin-alert .signin-actions .browse-button:focus { background: #fff; color: #000; }
-/* tvOS stacks a two-button alert: the destructive Discard Held Change in system red above OK. */
-.browse .signin-alert .signin-actions:has(> .skyline-destructive) { flex-direction: column; gap: 16px; }
-.browse .signin-alert .signin-actions:has(> .skyline-destructive) .browse-button { flex: none; }
+/* tvOS puts two short buttons side by side, and stacks Discard Held Change above OK.
+   A class, because `:has()` on data-focus, which every control carries, restyled all of Home whenever a menu opened. */
+.browse .signin-alert .signin-actions:has(> .skyline-destructive) { gap: 16px; }
+.browse .signin-alert .signin-actions:has(> .skyline-destructive) .browse-button { padding: 12px; overflow-wrap: anywhere; }
+.browse .signin-alert .signin-actions:has(> .alert-discard) { flex-direction: column; }
+.browse .signin-alert .signin-actions:has(> .alert-discard) .browse-button { flex: none; }
 .browse .signin-alert .signin-actions .browse-button.skyline-destructive { color: #ff453a; }
 .browse .signin-alert .signin-actions .browse-button.skyline-destructive:focus { color: #000; }
 .details-option-subtext { display: block; font-size: 20px; line-height: 26px; opacity: .65; }
@@ -1501,7 +1519,6 @@ html[data-performance-mode] .skyline-title { text-shadow: none; }
 .details-hero[data-media-type="movie"] .details-playback-summary { margin-bottom: 19px; }
 .details-editorial .details-play:not(:focus) { background: rgba(255,255,255,.10); border-color: transparent; }
 .details-hero .browse-meta, .details-director { color: rgba(237,237,237,.75); }
-.details-episodes .browse-watched { background: #fff; }
 :is(.details-editorial, .audiobook-actions) .details-circle:is(:focus, [aria-expanded="true"]) { background: #fff; color: #000; --icon-ink: #fff; padding: 0 28px; }
 :is(.details-editorial, .audiobook-actions) .details-circle { font-size: calc(26px * var(--silo-sf-cap-scale)); font-weight: 600; color: #fff; background: rgba(255,255,255,.10); }
 /* PlaybackButtonBackground (silo-apple e283572d): 0.23 black over the focused white pill, 0.20 white over the unfocused one. */
@@ -1625,8 +1642,6 @@ html[data-performance-mode] .skyline-title { text-shadow: none; }
 .details-loading-actions { display: flex; gap: 14px; margin-top: 6px; }
 .details-loading-rail { display: flex; flex-direction: column; gap: 14px; margin-inline-start: 12px; overflow: hidden; }
 .details-loading-cards { display: flex; gap: var(--details-loading-gap); }
-.details-episodes .skyline-progress { bottom: 8px; left: 10px; right: 10px; height: 4px; border-radius: 999px; background: rgba(0,0,0,.55); box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.45); }
-.details-episodes .skyline-progress-fill { border-radius: 999px; background: var(--silo-text); box-sizing: border-box; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.4); }
 .browse:has(.details-hero) > .browse-row:has(+ .browse-section-title) { margin-bottom: 35px; }
 /* TVTrailersRail rail padding 12 plus body section spacing 64 is the 76px caption-to-heading gap.
    The body inset is 100, and scrollClipDisabled paints through the trailing 88px to the screen edge. */
@@ -1695,7 +1710,6 @@ html[data-performance-mode] .skyline-title { text-shadow: none; }
 .browse .details-episodes .skyline-continue .browse-art { border-radius: 18px; }
 .details-episodes .skyline-continue:not(:focus) .browse-art { box-shadow: none; }
 .details-episode-dim { position: absolute; inset: 0; background: rgba(0,0,0,.35); pointer-events: none; }
-.details-episodes .skyline-continue .browse-watched { top: 12px; right: 12px; }
 .details-gap { --gap-color: #f59e0b; }
 .details-gap[data-gap="upcoming"] { --gap-color: var(--silo-text); }
 .details-gap .browse-art-image { filter: grayscale(1) brightness(.4); }
@@ -2110,7 +2124,7 @@ html[data-performance-mode] .calendar-event:focus .browse-art { box-shadow: none
 .browse .details-failure.person-filmography-failure { position: static; margin: 0; }
 
 .settings-modal-scrim { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(6,6,8,.88); }
-.settings-modal { position: relative; box-sizing: border-box; width: 760px; min-height: 390px; max-height: 760px; padding: 30px; border-radius: 30px; background: rgba(21,23,28,.98); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 22px 48px rgba(0,0,0,.58); display: flex; flex-direction: column; }
+.settings-modal { position: relative; box-sizing: border-box; width: 760px; max-height: 760px; padding: 30px; border-radius: 30px; background: rgba(21,23,28,.98); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 22px 48px rgba(0,0,0,.58); display: flex; flex-direction: column; }
 .settings-modal .browse-title { font-size: calc(42px * var(--silo-sf-cap-scale)); font-weight: 700; margin: 0 0 18px; }
 .settings-modal .browse-title.settings-picker-title { line-height: 1.26; margin-bottom: 6px; margin-inline-end: 244px; overflow-wrap: anywhere; }
 .settings-picker-subtitle { line-height: 1.25; margin: 0 0 18px; font-size: calc(19px * var(--silo-sf-cap-scale)); font-weight: 400; color: var(--silo-secondary); }
@@ -2141,7 +2155,7 @@ html[data-performance-mode] .calendar-event:focus .browse-art { box-shadow: none
 .settings-low-legibility { display: flex; align-items: flex-start; gap: 8px; margin: 14px 4px; color: #ff453a; font-size: calc(17px * var(--silo-sf-cap-scale)); font-weight: 400; line-height: 1.3; }
 .settings-low-legibility svg { width: 36px; height: 36px; flex-shrink: 0; margin: 0; }
 .settings-pane [data-focus="subtitle-device"] { margin-top: 14px; }
-.settings-modal:has(.settings-privacy-card) { width: 1152px; padding: 52px 64px; border-radius: 32px; }
+.settings-modal:has(.settings-privacy-card) { width: 1152px; min-height: 390px; padding: 52px 64px; border-radius: 32px; }
 .settings-privacy-card { display: flex; gap: 54px; align-items: center; }
 .settings-privacy-qr { background: white; padding: 22px; border-radius: 24px; }
 .settings-privacy-copy { width: 560px; }
@@ -2801,6 +2815,7 @@ html[data-performance-mode] .browse :is(
 html[data-performance-mode] :is(.audiobook-chapter[data-current="true"]:focus, .rows-editor .rows-editor-add-card:focus),
 html[data-performance-mode] .settings .settings-categories .browse-button:focus,
 html[data-performance-mode] .settings .settings-controls .browse-button:focus,
+html[data-performance-mode] .profile-editor .settings-controls .browse-button:focus,
 html[data-performance-mode] .card-menu-row:focus::before { box-shadow: none; }
 html[data-performance-mode] .rows-editor .rows-editor-row:focus { box-shadow: inset 0 0 0 2px #fff; }
 html[data-performance-mode] :is(.browse.requests-scene .requests-failure, .personal-failure) .browse-button:focus { box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px #fff; }

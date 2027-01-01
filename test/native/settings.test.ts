@@ -12,6 +12,7 @@ import { FakeAVPlay } from "./support/fakeAVPlay.ts";
 import { SettingsState } from "../../src/ui/settingsState.ts";
 import { rowValue, settingsRows } from "../../src/ui/settingsRows.ts";
 import { connected, signIn } from "./support/harness.ts";
+import { settle } from "./support/clock.ts";
 import { FakeCatalog } from "./support/fakeCatalog.ts";
 import { FakeSettings } from "./support/fakeSettings.ts";
 import { fixture, problem } from "./support/fakeSilo.ts";
@@ -66,6 +67,49 @@ test("Auto-skip recaps follows the Profile until overridden on this TV and reset
     assert.equal(state.effective.get(key)?.value, true);
     assert.deepEqual(state.playbackOverrides, []);
     state.stop();
+});
+
+test("Live TV buffer uses the revision 39 device override and preserves an inherited value outside the picker", async () => {
+    const { state, profile, device, fakeSettings, fake, writes } = await episodeSettings(38);
+    const key = "tv.live_buffer_seconds";
+    fakeSettings.liveBufferDefault = 5;
+    profile.set(key, 7);
+    await state.load();
+    assert.equal(fake.requests.some(r => r.path.includes(key)), false);
+    fakeSettings.revision = 39;
+    await state.load();
+    assert.equal(state.scope(key), "profile_device");
+    assert.equal(state.effective.get(key)?.value, 7);
+    await state.save(key, 0);
+    assert.equal(device.get(key), 0);
+    assert.deepEqual(state.playbackOverrides, [key]);
+    await state.reset(key);
+    assert.deepEqual(writes(), [
+        ["PUT", "/settings/values/tv.live_buffer_seconds?scope=profile_device", { value: 0 }],
+        ["DELETE", "/settings/values/tv.live_buffer_seconds?scope=profile_device", undefined],
+    ]);
+    assert.equal(profile.get(key), 7);
+    assert.equal(state.effective.get(key)?.value, 7);
+    assert.deepEqual(state.playbackOverrides, []);
+    state.stop();
+});
+
+test("Live TV buffer accepts nonnegative whole seconds and requires the device-first enum", () => {
+    const key = "tv.live_buffer_seconds";
+    for (const seconds of [0, 5, 7, 10]) assert.equal(decodeSettingValue(key, seconds), seconds);
+    for (const bad of [-1, 1.5, null, "5", true, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => decodeSettingValue(key, bad), WireError);
+    const schema = { type: "enum", values: [0, 5, 10, 15].map(value => ({ value })) };
+    const decode = (change = {}) => decodeSettingsContract({ api_version: 1, revision: 40, option_sets: {}, definitions: [{
+        key, introduced_in: 39, persistence: "remote", allowed_scopes: ["profile", "profile_device"],
+        resolution_order: ["profile_device", "profile", "default"], value_schema: schema,
+        default_value: 0, admin_default: true, recommended_control: "select", ...change,
+    }] }).definitions.map(def => def.key);
+    assert.deepEqual(decode(), [key]);
+    for (const change of [
+        { introduced_in: 38 }, { allowed_scopes: ["profile"] }, { resolution_order: ["profile", "profile_device", "default"] },
+        { persistence: "local" }, { default_value: 5 }, { value_schema: { ...schema, nullable: true } },
+        { value_schema: { ...schema, values: [{ value: 0 }, { value: "5" }, { value: 10 }] } },
+    ]) assert.deepEqual(decode(change), []);
 });
 
 test("Channel logos save for the Profile and clear this TV's own value, which would hide it", async () => {
@@ -944,6 +988,56 @@ async function setup(deviceScope = false, hdrRows = false) {
     return { ...harness, fakeSettings: fake, state };
 }
 
+test("Show Advisory Age refresh respects support, newer reads, saves and Profile authority", async () => {
+    const { state, fake, fakeSettings, core } = await setup();
+    const path = `/settings/values/effective?keys=${ADVISORY_KEY}`;
+    const value = () => state.effective.get(ADVISORY_KEY)?.value;
+    const before = fake.requests.length;
+    await state.refreshAdvisoryAge();
+    assert.equal(fake.requests.length, before, "unsupported switch");
+    fakeSettings.remainingRows = true;
+    await state.load();
+    const profile = fakeSettings.profile();
+    const old = fake.hold(path);
+    const first = state.refreshAdvisoryAge();
+    await settle();
+    assert.equal(fake.heldReplies, 1);
+    assert.equal(state.busy, false);
+    profile.set(ADVISORY_KEY, true);
+    const start = fake.requests.length;
+    await state.refreshAdvisoryAge();
+    assert.deepEqual(fake.requests.slice(start).map(r => [r.path, r.headers["x-profile-id"]]), [[path, "p-owner"]]);
+    old.release();
+    await first;
+    assert.equal(value(), true);
+
+    const stale = fake.hold(path);
+    const read = state.refreshAdvisoryAge();
+    await settle();
+    const put = fake.hold(`/settings/values/${ADVISORY_KEY}`);
+    const save = state.save(ADVISORY_KEY, false);
+    await settle();
+    assert.equal(fake.heldReplies, 2);
+    const during = fake.requests.length;
+    await state.refreshAdvisoryAge();
+    assert.equal(fake.requests.length, during, "a pending save owns the switch");
+    put.release();
+    await save;
+    assert.equal(value(), false);
+    stale.release();
+    await read;
+    assert.equal(value(), false, "the completed save wins");
+
+    const late = fake.hold(path, true);
+    const last = state.refreshAdvisoryAge();
+    await settle();
+    assert.equal(fake.heldReplies, 1);
+    core.profiles.clear();
+    late.release();
+    await last;
+    assert.equal(value(), undefined);
+});
+
 test("Show Advisory Age failures name the switch in the active language and never show server text", async () => {
     const { state, fake, fakeSettings } = await setup();
     try {
@@ -1404,4 +1498,239 @@ test("the TV time zone setting is a non-blank name", () => {
     const zone = "Australia/Melbourne";
     assert.equal(decodeSettingValue(TV_TIMEZONE_KEY, zone), zone);
     for (const value of [null, undefined, "", " ", 0, true]) assert.throws(() => decodeSettingValue(TV_TIMEZONE_KEY, value), WireError, String(value));
+});
+
+const subtitlePairPath = "/profiles/p-owner";
+const pairRead = "/settings/values?scope=profile&keys=playback.subtitle_language&keys=playback.subtitle_mode";
+const effectivePairRead = "/settings/values/effective?keys=playback.subtitle_language&keys=playback.subtitle_mode";
+const pairWrite = ["PATCH", subtitlePairPath, { subtitle_language: "fr", subtitle_mode: "always" }, "p-owner"];
+
+async function setupSubtitlePair() {
+    const h = await setup();
+    h.fakeSettings.profileSubtitles = true;
+    await h.state.load();
+    const start = h.fake.requests.length;
+    const requests = () => h.fake.requests.slice(start).map(r => [r.method, r.path, r.body, r.headers["x-profile-id"]]);
+    const values = () => [h.state.subtitleProfileValue("playback.subtitle_language"), h.state.subtitleProfileValue("playback.subtitle_mode")];
+    return { ...h, requests, values };
+}
+
+test("a lost Always on answer is confirmed only by both Profile values, even under an override", async () => {
+    const { state, fake, fakeSettings, requests, values } = await setupSubtitlePair();
+    fakeSettings.overrides.set("playback.subtitle_language", "en");
+    fake.dropNextAnswer(subtitlePairPath);
+    await state.setAlwaysOn("fr");
+    assert.deepEqual(requests(), [pairWrite, ["GET", pairRead, undefined, "p-owner"], ["GET", effectivePairRead, undefined, "p-owner"]]);
+    assert.equal(state.error, undefined);
+    assert.equal(state.canRetry, false);
+    assert.deepEqual(values(), ["fr", "always"]);
+    assert.equal(state.effective.get("playback.subtitle_language")?.value, "en");
+    state.stop();
+});
+
+for (const [language, mode] of [["fr", "auto"], ["en", "always"]] as const) test(`a lost Always on answer stays retryable after reading ${language} and ${mode}`, async () => {
+    const { state, fake, requests, values } = await setupSubtitlePair();
+    fake.dropNextAnswer(subtitlePairPath);
+    fake.script(pairRead, { status: 200, body: { revision: 24, items: [
+        { key: "playback.subtitle_language", scope: "profile", profile_id: "p-owner", is_set: true, revision: 1, value: language },
+        { key: "playback.subtitle_mode", scope: "profile", profile_id: "p-owner", is_set: true, revision: 1, value: mode },
+    ] } });
+    await state.setAlwaysOn("fr");
+    assert.deepEqual(values(), [language, mode]);
+    assert.ok(state.error);
+    assert.equal(state.canRetry, true);
+    assert.deepEqual(requests().filter(r => r[0] !== "GET"), [pairWrite]);
+    await state.retry();
+    assert.deepEqual(requests().filter(r => r[0] !== "GET"), [pairWrite, pairWrite]);
+    assert.deepEqual(values(), ["fr", "always"]);
+    assert.equal(state.canRetry, false);
+    assert.equal(state.error, undefined);
+    state.stop();
+});
+
+test("retry checks an unconfirmed pair before writing again and rejects another Profile's answer", async () => {
+    const { state, fake, requests, values } = await setupSubtitlePair();
+    fake.dropNextAnswer(subtitlePairPath);
+    fake.script(pairRead, { status: 200, body: { revision: 24, items: [
+        { key: "playback.subtitle_language", scope: "profile", profile_id: "p-kid", is_set: true, revision: 1, value: "fr" },
+        { key: "playback.subtitle_mode", scope: "profile", profile_id: "p-kid", is_set: true, revision: 1, value: "always" },
+    ] } });
+    await state.setAlwaysOn("fr");
+    assert.deepEqual(values(), [null, "auto"]);
+    assert.ok(state.error);
+    assert.equal(state.canRetry, true);
+    await state.retry();
+    assert.deepEqual(requests().map(r => r[1]), [subtitlePairPath, pairRead, effectivePairRead, pairRead, effectivePairRead]);
+    assert.deepEqual(values(), ["fr", "always"]);
+    assert.equal(state.canRetry, false);
+    assert.equal(state.error, undefined);
+    state.stop();
+});
+
+test("a refused Always on save cannot be confirmed by overrides, and retry sends both fields", async () => {
+    const { state, fake, fakeSettings, requests, values } = await setupSubtitlePair();
+    fakeSettings.overrides.set("playback.subtitle_language", "fr").set("playback.subtitle_mode", "always");
+    fake.script(subtitlePairPath, problem(422, "validation_failed", "Refused"));
+    await state.setAlwaysOn("fr");
+    assert.deepEqual(values(), [null, "auto"]);
+    assert.equal(state.canRetry, true);
+    await state.retry();
+    assert.deepEqual(requests().filter(r => r[0] !== "GET"), [pairWrite, pairWrite]);
+    assert.deepEqual(values(), ["fr", "always"]);
+    assert.equal(state.error, undefined);
+    state.stop();
+});
+
+for (const leave of ["switch Profile", "leave Settings"]) test(`late Always on answer after ${leave} cannot refresh or retry`, async () => {
+    const { state, fake, core, requests } = await setupSubtitlePair();
+    const hold = fake.hold(subtitlePairPath, true);
+    const saving = state.setAlwaysOn("fr");
+    while (!fake.heldReplies) await new Promise<void>(resolve => setImmediate(resolve));
+    await state.setAlwaysOn("en");
+    if (leave === "switch Profile") core.profiles.select((await core.profiles.list())[1]!);
+    else state.stop();
+    hold.release();
+    await saving;
+    assert.deepEqual(requests().filter(r => r[1] !== "/profiles"), [pairWrite]);
+    assert.equal(state.loaded, false);
+    assert.equal(state.explicit.size, 0);
+    assert.equal(state.canRetry, false);
+});
+
+test("an empty subtitle language reads as null in all effective fields but remains invalid for writes", () => {
+    const key = "playback.subtitle_language";
+    const row = { key, source: "profile", definition_revision: 24, value: "", requested_value: "", stored_value: "" };
+    const effective = decodeEffectiveSettings([key], { revision: 24, items: [row] }).get(key);
+    assert.equal(effective?.value, null);
+    assert.equal(effective?.requestedValue, null);
+    assert.equal(effective?.storedValue, null);
+    assert.throws(() => decodeSettingValue(key, ""));
+});
+
+test("an empty stored language and an unavailable language read leave Behavior usable", async () => {
+    const { state, fake, fakeSettings } = await setup();
+    fakeSettings.profileSubtitles = true;
+    fakeSettings.supportsBatchedEffective = false;
+    fakeSettings.profile().set("playback.subtitle_language", "");
+    fake.script("/settings/values/effective?keys=playback.subtitle_language", problem(422, "validation_failed", "Unavailable"));
+    await state.load();
+    assert.equal(state.loaded, true);
+    assert.equal(state.effective.has("playback.subtitle_language"), false);
+    assert.equal(state.subtitleProfileValue("playback.subtitle_language"), null);
+    await state.save("playback.subtitle_mode", "off");
+    assert.equal(state.subtitleProfileValue("playback.subtitle_mode"), "off");
+    assert.deepEqual(fake.requests.filter(r => r.method === "PUT").map(r => [r.path, r.body]), [["/settings/values/playback.subtitle_mode?scope=profile", { value: "off" }]]);
+    state.stop();
+});
+
+const fallbackKey = "playback.subtitle_fallback_language";
+
+test("the fallback setting accepts nullable language tags and checks Profile identity", () => {
+    for (const value of [null, "fr", "pt-BR", "yue-Hant-HK"]) assert.equal(decodeSettingValue(fallbackKey, value), value);
+    for (const bad of ["", "en_US", "original", "de-1901-1901", false]) {
+        assert.throws(() => decodeSettingValue(fallbackKey, bad), /subtitle_fallback_language\.value/);
+    }
+    const wrongProfile = { key: fallbackKey, scope: "profile", profile_id: "p-kid", is_set: true, revision: 1, value: "it" };
+    assert.throws(() => decodeExplicitSettings([fallbackKey], { revision: 40, items: [wrongProfile] }, "profile", { profileId: "p-owner", deviceId: "tv" }), /profile_id/);
+});
+
+test("a fallback definition from another revision or kept on the device is not offered", () => {
+    const fallback = { key: fallbackKey, introduced_in: 40, persistence: "remote", allowed_scopes: ["profile"], resolution_order: ["profile", "default"],
+        value_schema: { type: "language_tag", nullable: true }, default_value: null, recommended_control: "select", suggested_options: "playback_subtitle_languages", unset_label: "None" };
+    for (const change of [{}, { introduced_in: 39 }, { persistence: "local" }]) {
+        const contract = fixture("settings_contract_ok");
+        assert.ok(Array.isArray(contract.definitions));
+        contract.definitions = [...contract.definitions.filter(def => (def as { key?: string }).key !== fallbackKey), { ...fallback, ...change }];
+        contract.option_sets = { ...contract.option_sets as object, playback_subtitle_languages: { type: "language_tag", options: [{ value: "fr", introduced_in: 1 }] } };
+        assert.equal(decodeSettingsContract(contract).definitions.some(def => def.key === fallbackKey), Object.keys(change).length === 0, JSON.stringify(change));
+    }
+});
+
+test("only a revision 40 offer adds fallback to the existing Profile and effective reads", async () => {
+    const { state, fakeSettings, fake } = await setup();
+    fakeSettings.profileSubtitles = true;
+    fakeSettings.revision = 39;
+    await state.load();
+    assert.equal(fake.requests.some(r => r.path.includes(fallbackKey)), false);
+    fakeSettings.revision = 40;
+    fakeSettings.profile().set("playback.subtitle_language", "en");
+    const start = fake.requests.length;
+    await state.load();
+    assert.deepEqual(fake.requests.slice(start).filter(r => r.path.includes(fallbackKey)).map(r => r.path.split("&keys=")[0]), [
+        "/settings/values?scope=profile", "/settings/values/effective?keys=ui.disabled_library_ids",
+    ]);
+    assert.deepEqual(state.definitions.find(def => def.key === fallbackKey)?.options.map(option => option.value), ["en", "fr"]);
+    assert.equal(state.subtitleProfileValue(fallbackKey), null);
+    await state.save(fallbackKey, "fr");
+    await state.load();
+    assert.equal(state.subtitleProfileValue(fallbackKey), "fr");
+    await state.save(fallbackKey, null);
+    assert.equal(state.subtitleProfileValue(fallbackKey), null);
+    assert.deepEqual(fake.requests.filter(r => r.method === "PUT").map(r => [r.path, r.body]), ["fr", null].map(value => [`/settings/values/${fallbackKey}?scope=profile`, { value }]));
+});
+
+test("a failed subtitle read retains the confirmed fallback until Retry or a Profile change", async () => {
+    const { state, fakeSettings, fake, core } = await setup();
+    fakeSettings.profileSubtitles = true;
+    fakeSettings.revision = 40;
+    fakeSettings.supportsBatchedEffective = false;
+    fakeSettings.profile().set("playback.subtitle_language", "en").set(fallbackKey, "fr");
+    await state.load();
+    assert.equal(state.subtitleProfileValue(fallbackKey), "fr");
+    fake.script(`/settings/values/effective?keys=${fallbackKey}`, problem(422, "validation_failed", "Unavailable"));
+    fakeSettings.profile().set(fallbackKey, "es");
+    await state.load();
+    assert.ok(state.error);
+    assert.equal(state.loaded, false);
+    assert.equal(state.subtitleProfileValue(fallbackKey), "fr");
+    await state.save(fallbackKey, null);
+    assert.equal(fake.requests.filter(r => r.method === "PUT").length, 0);
+    await state.retry();
+    assert.equal(state.error, undefined);
+    assert.equal(state.subtitleProfileValue(fallbackKey), "es");
+    const hold = fake.hold("/settings/contract", true);
+    const pending = state.load();
+    await settle();
+    assert.equal(state.subtitleProfileValue(fallbackKey), "es");
+    core.profiles.select((await core.profiles.list())[1]!);
+    hold.release();
+    await pending;
+    assert.equal(state.explicit.has(fallbackKey), false);
+    assert.equal(state.effective.has(fallbackKey), false);
+    assert.equal(state.loaded, false);
+});
+
+test("fallback Retry checks an uncertain Profile save before repeating a write", async () => {
+    const { state, fakeSettings, fake } = await setup();
+    fakeSettings.profileSubtitles = true;
+    fakeSettings.revision = 40;
+    fakeSettings.profile().set("playback.subtitle_language", "en").set(fallbackKey, "fr");
+    await state.load();
+    const path = `/settings/values/${fallbackKey}?scope=profile`;
+    const hold = fake.hold(path, true);
+    const saving = state.save(fallbackKey, null);
+    await settle();
+    fake.script(`/settings/values?scope=profile&keys=${fallbackKey}`, problem(500, "internal_error", "Unavailable"));
+    hold.release();
+    await saving;
+    assert.equal(state.canRetry, true);
+    assert.equal(state.subtitleProfileValue(fallbackKey), "fr");
+    await state.retry();
+    assert.equal(state.subtitleProfileValue(fallbackKey), null);
+    assert.deepEqual(fake.requests.filter(r => r.method === "PUT").map(r => [r.path, r.body]), [[path, { value: null }]]);
+});
+
+test("a disabled fallback is never cleared when the Profile has no language or turns subtitles off", async () => {
+    const { state, fakeSettings, fake } = await setup();
+    fakeSettings.profileSubtitles = true;
+    fakeSettings.revision = 40;
+    const profile = fakeSettings.profile().set(fallbackKey, "fr");
+    for (const [language, mode] of [[null, "auto"], ["en", "off"], ["und", "always"]] as const) {
+        profile.set("playback.subtitle_language", language).set("playback.subtitle_mode", mode);
+        await state.load();
+        await state.save(fallbackKey, null);
+        assert.equal(state.subtitleProfileValue(fallbackKey), "fr");
+        assert.equal(profile.get(fallbackKey), "fr");
+    }
+    assert.equal(fake.requests.filter(r => r.method === "PUT").length, 0);
 });

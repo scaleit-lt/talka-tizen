@@ -23,6 +23,7 @@ const ENTER = 13;
 const LEFT = 37;
 const RIGHT = 39;
 const DOWN = 40;
+const UP = 38;
 
 const NO_TRACKS = { audio: { state: "loading" as const }, selectedAudioId: undefined, subtitles: [], selectedSubtitleId: undefined, subtitleMode: "off" as const, change: { state: "idle" as const }, notices: [] };
 const PROMPT: BufferingPillView = { kind: "prompt", remainingMs: 15_000, totalMs: 15_000, running: true, revision: 1 };
@@ -127,6 +128,18 @@ test("the prompt says Playback keeps buffering with Lower quality and Keep quali
     } finally { await page.close(); }
 });
 
+test("the prompt stays below the clock while the controls are up", async () => {
+    const { page } = await open();
+    try {
+        await show(page, playing({ bufferingPill: PROMPT }));
+        await remote(page, UP);
+        await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => animation instanceof CSSTransition).map(animation => animation.finished)));
+        const edges = () => page.evaluate(() => [".player-clock", ".player-buffering"].map(name => document.querySelector(name)!.getBoundingClientRect()).map(({ top, bottom }) => ({ top, bottom })));
+        const [clock, alert] = await edges();
+        assert.ok(clock!.bottom > clock!.top && alert!.top >= clock!.bottom, JSON.stringify([clock, alert]));
+    } finally { await page.close(); }
+});
+
 interface Legibility { label: string; text: string; background: string; ratio: number }
 
 /**
@@ -181,6 +194,8 @@ test("every button state in the prompt and the undo pill keeps a legible label o
     try {
         await show(page, playing());
         await show(page, playing({ bufferingPill: PROMPT }));
+        await remote(page, UP);
+        await remote(page, UP);
         assert.equal(await focused(page), "buffering-primary");
         const primary = '[data-focus="buffering-primary"]';
         const keep = '[data-focus="buffering-keep"]';
@@ -256,6 +271,7 @@ test("the pill and notice also show over the loading screen of a lowered plan", 
 test("sits at the top-trailing corner, 760px wide at most, with the countdown on its bottom edge", async () => {
     const { page } = await open();
     try {
+        await page.emulateMedia({ reducedMotion: "reduce" });
         await show(page, playing({ bufferingPill: PROMPT }));
         const box = await page.locator(".player-buffering").evaluate(node => {
             const r = node.getBoundingClientRect();
@@ -275,8 +291,8 @@ test("buffering card and notice leave room beside Playback and below Info (#777)
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await show(page, playing({ bufferingPill: PROMPT, bufferingNotice: LOWERED }));
-        const before = await page.locator(".player-alerts").evaluate(node => node.getBoundingClientRect().top);
-        assert.equal(before, 112);
+        const belowClock = () => page.evaluate(() => document.querySelector(".player-alerts")!.getBoundingClientRect().top - document.querySelector(".player-clock")!.getBoundingClientRect().bottom);
+        assert.ok(await belowClock() >= 11);
         await page.getByRole("button", { name: "Playback", exact: true }).click();
         assert.equal(await page.locator(".player-hud").isVisible(), true);
         const layout = await page.evaluate(() => {
@@ -297,7 +313,13 @@ test("buffering card and notice leave room beside Playback and below Info (#777)
             target.dispatchEvent(new KeyboardEvent("keydown", { keyCode: 10009, bubbles: true, cancelable: true }));
         });
         assert.equal(await page.locator(".player-hud").isVisible(), false);
-        assert.equal(await page.locator(".player-alerts").evaluate(node => node.getBoundingClientRect().top), 112);
+        assert.ok(await belowClock() >= 11);
+        const hud = { chapters: [{ title: "One", seconds: 0 }], chapterState: "ready" as const, stats: { nowPlaying: [], playback: [], stream: [], engine: [] }, speeds: [], aspects: [], speed: 1, aspect: "Fit" as const, busy: false };
+        await show(page, { ...playing({ bufferingPill: PROMPT, bufferingNotice: LOWERED }), hud });
+        await page.getByRole("button", { name: "Playback", exact: true }).click();
+        await page.locator('[data-focus="playback-chapters"]').click();
+        assert.equal(await page.locator(".player-overlay").evaluate(node => node.closest(".player")!.getAttribute("data-menu")), "chapters");
+        assert.ok(await belowClock() >= 11, "the prompt stays under the clock while Chapters is open");
     } finally { await page.close(); }
 });
 
@@ -359,6 +381,9 @@ test("with the controls hidden Select acts on the prompt, Left and Right choose 
         await remote(page, BACK);
         assert.deepEqual((await commands(page)).slice(2), ["dismissBufferingPill"]);
         assert.equal(await page.locator(".player-overlay-hidden").count(), 1, "Back that took the pill does not reveal the controls");
+        await remote(page, DOWN);
+        assert.equal(await focused(page), "pause");
+        assert.equal(await visibleText(page, ".player-buffering-lit"), null);
     } finally { await page.close(); }
 });
 
@@ -370,16 +395,21 @@ test("the undo pill's one button is Select's target, and Left and Right still sc
         await remote(page, ENTER);
         assert.deepEqual(await commands(page), ["selectBufferingPrimary"]);
         await remote(page, RIGHT);
-        assert.equal(await focused(page), "position");
+        assert.equal(await focused(page), "player");
+        assert.deepEqual(await commands(page), ["selectBufferingPrimary", "seekToSeconds 764"]);
     } finally { await page.close(); }
 });
 
-test("a pill that appears with the controls up takes focus on its first button, Left and Right move between them and Down returns to the transport", async () => {
+test("a pill that appears with the controls up leaves focus alone, Up reaches it, Left and Right move between its buttons and Down returns to the transport", async () => {
     const { page } = await open();
     try {
         await show(page, playing());
         await show(page, playing({ bufferingPill: PROMPT }));
-        assert.equal(await focused(page), "buffering-primary", "Select would act on the pill, not the scrubber");
+        assert.equal(await focused(page), "pause", "a prompt nobody asked for never takes Select from Play/Pause");
+        await remote(page, UP);
+        assert.equal(await focused(page), "position");
+        await remote(page, UP);
+        assert.equal(await focused(page), "buffering-primary");
         await remote(page, RIGHT);
         assert.equal(await focused(page), "buffering-keep");
         await remote(page, ENTER);
@@ -393,6 +423,21 @@ test("a pill that appears with the controls up takes focus on its first button, 
         await show(page, playing());
         assert.notEqual(await focused(page), "buffering-primary");
         assert.notEqual(await focused(page), null);
+    } finally { await page.close(); }
+});
+
+test("Up during a seek preview leaves the timeline focused when the prompt is up", async () => {
+    const { page } = await open();
+    try {
+        await show(page, playing());
+        await show(page, playing({ bufferingPill: PROMPT }));
+        await remote(page, UP);
+        assert.equal(await focused(page), "position");
+        await remote(page, RIGHT);
+        await remote(page, RIGHT);
+        assert.deepEqual(await commands(page), ["seekToSeconds 764"]);
+        await remote(page, UP);
+        assert.equal(await focused(page), "position");
     } finally { await page.close(); }
 });
 
