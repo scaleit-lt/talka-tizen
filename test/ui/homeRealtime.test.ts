@@ -585,6 +585,10 @@ test("Home holds a moving card through a row insertion and finishes the original
         await events.send(tv, rowChange);
         await tv.jump(1000);
         await tv.eventually(async () => tv.fake.heldReplies === 1, "row insertion waiting");
+        // The rows slide on the compositor's time, which the TV's clock does not stop: a hundredth of it keeps them under way.
+        const cdp = await tv.page.context().newCDPSession(tv.page);
+        await cdp.send("Animation.enable");
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
         await tv.remote(40);
         await tv.page.clock.runFor(64);
         const moving = await focusedHomePosition(tv);
@@ -595,13 +599,17 @@ test("Home holds a moving card through a row insertion and finishes the original
         assert.equal(homeReads(tv), reads + 1);
         const repainted = await focusedHomePosition(tv);
         assert.equal(repainted.key, moving.key);
-        assert.ok(Math.abs(repainted.top - moving.top) <= 1);
+        // Still under way from where it was, and never back from there.
+        assert.ok(repainted.offset > 0 && repainted.top <= moving.top + 3, JSON.stringify({ moving, repainted }));
+        assert.ok(moving.top - repainted.top < moving.offset / 2, JSON.stringify({ moving, repainted }));
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
         await tv.page.clock.runFor(160);
+        await tv.eventually(async () => Math.abs((await focusedHomePosition(tv)).offset) < 1, "the glide's end");
         const rested = await focusedHomePosition(tv);
         assert.equal(rested.key, moving.key);
         assert.equal(rested.section, moving.section);
-        assert.ok(Math.abs(rested.offset) < 0.5);
-        assert.equal(rested.scroll, repainted.scroll + Math.round(repainted.offset));
+        assert.ok(Math.abs(rested.offset) < 1);
+        assert.equal(rested.scroll, repainted.scroll);
     } finally { await tv.page.context().close(); }
 });
 

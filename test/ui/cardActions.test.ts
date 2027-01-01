@@ -1589,7 +1589,8 @@ for (const surface of ["Search", "Person", "live Home"] as const) test(`a fresh 
             await afterPaint(tv);
         }
         const card = surface === "live Home" ? origin(tv) : tv.page.locator('.browse-grid [data-focus="movie:m0001"]');
-        await card.focus();
+        // The title is read ahead for its page first; what follows is the menu's own.
+        await card.focus(); await titleRested(tv);
         const before = tv.fake.requests.length;
         await tv.down(13); await tv.jump(650); await tv.up(13);
         assert.deepEqual(await rowLabels(tv), ["Mark as Unwatched", "Remove from Favorites", surface === "live Home" ? "Add to Watchlist" : "Remove from Watchlist"]);
@@ -1623,8 +1624,9 @@ for (const surface of ["related", "box set", "collections"] as const) test(`a ${
         const shelf = surface === "related" ? '[data-detail-section="related"]' : surface === "box set" ? ".box-set-row:not(.item-collections-row)" : ".item-collections-row";
         const listed = tv.page.locator(`${shelf} [data-focus="movie:m0002"]`);
         await listed.waitFor();
+        // The title is read ahead for its page first; the reply below is the menu's own.
+        await listed.focus(); await titleRested(tv);
         tv.fake.script("/catalog/items/movie%3Am0002?image_size=large", problem(404, "not_found", "Not found"));
-        await listed.focus();
         const before = tv.fake.requests.length;
         await tv.down(13); await tv.jump(650); await tv.up(13);
         await tv.eventually(async () => tv.pendingReplies === 0 && await tv.page.locator(".card-menu-loading").count() === 0, "the menu's reads settled");
