@@ -792,3 +792,9 @@ test("playback capabilities and delivery contexts preserve Samsung AVPlay codec,
         assert.deepEqual(delivery.audio_passthrough_codecs, [], "Samsung TVs do not advertise audio passthrough");
     }
 });
+
+test("no :has() asks about data-focus, which every control carries, so opening a menu would restyle the whole page", () => {
+    for (const name of readdirSync(new URL("../../src/ui/", import.meta.url)).filter(name => name.endsWith(".css"))) {
+        assert.doesNotMatch(readFileSync(new URL(`../../src/ui/${name}`, import.meta.url), "utf8"), /:has\([^)]*\[data-focus/, name);
+    }
+});
